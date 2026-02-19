@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
-const RUNPOD_API_KEY = "rpa_ZUPOY76TQJY3QWW8B561YOJTYE94I82JBALHJQYLkyp6qd";
+const RUNPOD_API_KEY = process.env.EXPO_PUBLIC_RUNPOD_API_KEY || "";
 const ENDPOINT_ID = "gqwyuohscjudac";
 const BASE_URL = `https://api.runpod.ai/v2/${ENDPOINT_ID}`;
 
