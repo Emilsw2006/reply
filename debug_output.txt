@@ -1,0 +1,26 @@
+﻿Gemini 2.5 Flash Image Diagnostic
+==================================
+
+=== TEST 1: Simple Text-to-Image (no people) ===
+Status: 200
+Finish Reason: STOP
+Finish Message: none
+Has Image: true
+Ô£à TEXT-TO-IMAGE WORKS!
+
+=== TEST 2: Text-to-Image WITH person ===
+Status: 200
+Finish Reason: STOP
+Finish Message: none
+Has Image: true
+Ô£à PERSON IMAGE WORKS!
+
+=== TEST 3: Image-Only Modality ===
+Status: 200
+Finish Reason: STOP
+Finish Message: none
+Has Image: true
+Ô£à IMAGE-ONLY MODALITY WORKS!
+
+==================================
+Diagnostic complete.

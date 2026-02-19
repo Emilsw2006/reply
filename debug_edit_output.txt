@@ -1,0 +1,20 @@
+﻿Gemini Image EDITING Diagnostic
+================================
+
+=== TEST: Image Editing with simple icon image ===
+Status: 200
+Finish Reason: STOP
+Finish Message: none
+IMAGE RECEIVED! MIME: image/png
+Saved to test_edit_output.png
+Ô£à IMAGE EDITING WORKS!
+
+=== TEST: Image Editing WITHOUT responseModalities ===
+Status: 200
+Finish Reason: STOP
+Finish Message: none
+IMAGE RECEIVED! MIME: image/png
+Ô£à EDITING WITHOUT MODALITIES WORKS!
+
+================================
+Done.

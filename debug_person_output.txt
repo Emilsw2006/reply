@@ -1,0 +1,22 @@
+﻿Testing alternative models and endpoints
+=========================================
+
+=== TEST 1: gemini-3-pro-image-preview image editing ===
+Status: 200
+Finish Reason: STOP
+Has Image: true
+Ô£à gemini-3-pro-image-preview editing works!
+Saved to test_g3pro_output.png
+
+=== TEST 2: gemini-3-pro-image-preview text-to-image with person ===
+Status: 200
+Finish Reason: STOP
+Has Image: true
+Ô£à gemini-3-pro person generation works!
+
+=== TEST 3: v1alpha endpoint with personGeneration ===
+Status: 400
+Error: Invalid JSON payload received. Unknown name "personGeneration" at 'generation_config.image_config': Cannot find field.
+
+=========================================
+Done.
