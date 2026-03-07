@@ -142,35 +142,40 @@ export default function RootLayout() {
     useEffect(() => {
         if (!isReady) return;
 
-        const inAuthGroup = segments[0] === 'auth' || (segments[0] === '(auth)'); // handle both cases
+        const inAuthGroup = segments[0] === 'auth' || (segments[0] === '(auth)');
         const inOnboardingGroup = segments[0] === 'onboarding';
         const inTabsGroup = segments[0] === '(tabs)';
         const inLegalGroup = segments[0] === 'legal';
+        const inPricingGroup = segments[0] === 'pricing';
 
-        console.log(`RootLayout: Nav check. Session: ${!!session}, Onboarding: ${hasSeenOnboarding}, Legal: ${hasAcceptedLegal}, Current Segments: ${segments.join('/')}`);
+        console.log(`RootLayout: Nav check. Session: ${!!session}, Onboarding: ${hasSeenOnboarding}, Legal: ${hasAcceptedLegal}, Segments: ${segments.join('/')}`);
 
         if (session) {
             // Logged in:
             if (!hasAcceptedLegal) {
-                if (!inLegalGroup) {
-                    console.log("RootLayout: Logged in but missing legal acceptance -> Redirecting to legal");
-                    router.replace('/legal');
+                // Need to go through pricing and then legal before entering the app
+                // Allow pricing and legal screens, redirect elsewhere to pricing
+                if (!inPricingGroup && !inLegalGroup) {
+                    console.log("RootLayout: Logged in, must complete pricing -> Redirecting to pricing");
+                    router.replace('/pricing');
                 }
-            } else if (inAuthGroup || inLegalGroup) {
-                console.log("RootLayout: Logged in (and legal accepted) but on auth/legal screen -> Redirecting to tabs/onboarding");
-                router.replace(hasSeenOnboarding ? '/(tabs)' : '/onboarding');
-            } else if (!hasSeenOnboarding && !inTabsGroup && !inOnboardingGroup) {
-                console.log("RootLayout: Logged in but missing onboarding -> Redirecting to onboarding");
-                router.replace('/onboarding');
+            } else {
+                // Legal accepted — allow normal navigation
+                if (inAuthGroup || inLegalGroup || inPricingGroup) {
+                    console.log("RootLayout: Legal accepted, leaving auth/legal/pricing -> Redirecting to tabs/onboarding");
+                    router.replace(hasSeenOnboarding ? '/(tabs)' : '/onboarding');
+                } else if (!hasSeenOnboarding && !inTabsGroup && !inOnboardingGroup) {
+                    console.log("RootLayout: Logged in, legal accepted, but no onboarding -> Redirecting to onboarding");
+                    router.replace('/onboarding');
+                }
             }
         } else {
-            // Not logged in: allow auth, limit others
-            // Onboarding shouldn't be accessible if they aren't logged in, because we need a session to store their user generation data.
-            // But we might want to let them see it. We'll stick to redirecting to auth if not logged in.
+            // Not logged in: show onboarding first, then push to auth
             const inTransition = !segments.length;
-            if (!inTransition && !inAuthGroup) {
-                console.log("RootLayout: Not logged in and not on auth -> Redirecting to auth");
-                router.replace('/auth');
+            if (!inTransition && !inAuthGroup && !inOnboardingGroup) {
+                // Redirect to onboarding if they haven't seen it, otherwise to auth
+                console.log(`RootLayout: Not logged in, not on auth/onboarding -> ${hasSeenOnboarding ? '/auth' : '/onboarding'}`);
+                router.replace(hasSeenOnboarding ? '/auth' : '/onboarding');
             }
         }
     }, [isReady, hasSeenOnboarding, hasAcceptedLegal, segments, session]);

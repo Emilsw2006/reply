@@ -10,7 +10,6 @@ import { Check, ChevronRight, Globe, AlertTriangle, User, Sparkles } from 'lucid
 import { Video, ResizeMode } from 'expo-av';
 import { useStore } from '../lib/store';
 import { LinearGradient } from 'expo-linear-gradient';
-import PricingScreen from './pricing';
 import Svg, { Path } from 'react-native-svg';
 import { openAppStoreReview } from '../lib/appStore';
 
@@ -22,7 +21,6 @@ const STEPS = [
     { id: 'name', type: 'name_input' },
     { id: 'intent', type: 'selection_multi' },
     { id: 'wow_close', type: 'wow_close' },
-    { id: 'paywall', type: 'paywall' },
 ];
 
 const INTENT_OPTIONS = [
@@ -470,28 +468,21 @@ export default function OnboardingScreen() {
             case 'selection_single': return <CurrentUsage onNext={(val) => nextStep(val)} />;
             case 'name_input': return <NameInput onNext={(val) => nextStep(val)} />;
             case 'wow_close': return <WowClose onNext={() => nextStep()} onLogin={completeOnboarding} />;
-            case 'paywall': return <PricingScreen isOnboarding={true} onComplete={completeOnboarding} />;
             default: return null;
         }
     };
 
-    const progressPct = (stepIndex / (STEPS.length - 1)) * 100;
+    const progressPct = (stepIndex / Math.max(STEPS.length - 1, 1)) * 100;
 
     return (
         <View style={styles.container}>
             <StatusBar style="light" />
-            {currentStep.type !== 'paywall' && (
-                <View style={styles.globalProgressBarContainer}>
-                    <View style={[styles.globalProgressBarFill, { width: `${progressPct}%` }]} />
-                </View>
-            )}
-            {currentStep.type === 'paywall' ? (
-                renderContent()
-            ) : (
-                <SafeAreaView style={styles.safeArea}>
-                    {renderContent()}
-                </SafeAreaView>
-            )}
+            <View style={styles.globalProgressBarContainer}>
+                <View style={[styles.globalProgressBarFill, { width: `${progressPct}%` }]} />
+            </View>
+            <SafeAreaView style={styles.safeArea}>
+                {renderContent()}
+            </SafeAreaView>
         </View>
     );
 }

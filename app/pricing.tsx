@@ -1,384 +1,494 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Dimensions, Alert } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+    View, ActivityIndicator, Text, TouchableOpacity,
+    StyleSheet, ScrollView, Linking, Platform, Alert,
+} from 'react-native';
 import { useRouter } from 'expo-router';
-import { X, Check, Shield, FileText } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Purchases, { PurchasesPackage } from 'react-native-purchases';
+import { useSubscriptions } from '../lib/useSubscriptions';
 import { useStore } from '../lib/store';
-import { LinearGradient } from 'expo-linear-gradient';
+import Constants from 'expo-constants';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const { width } = Dimensions.get('window');
+const PLAN_META: Record<string, { name: string; credits: number; period: string; badge?: string }> = {
+    monthly: { name: 'Mensual', credits: 600, period: '/mes', badge: 'Más popular' },
+    weekly: { name: 'Semanal', credits: 150, period: '/semana' },
+};
 
-const PLANS = [
-    {
-        id: 'starter',
-        name: 'Starter',
-        price: '19,00€',
-        period: '/ mes',
-        credits: '400 créditos',
-        features: ['400 créditos mensuales', 'Soporte prioritario', 'Sin marcas de agua'],
-        gradient: ['#2A2A2A', '#1A1A1A'] as const
-    },
-    {
-        id: 'pro',
-        name: 'Pro',
-        price: '59,00€',
-        period: '/ mes',
-        credits: '1500 créditos',
-        badge: 'MEJOR VALOR',
-        features: ['1500 créditos mensuales', 'Acceso anticipado', 'Soporte VIP 24/7', 'Soporte prioritario', 'Sin marcas de agua'],
-        gradient: ['#D4FF00', '#AACC00'] as const,
-        isPro: true
-    }
-];
+function classifyPackage(pkg: PurchasesPackage): 'monthly' | 'weekly' | 'unknown' {
+    const id = (pkg.identifier + (pkg.product?.productIdentifier ?? '')).toLowerCase();
+    if (id.includes('monthly') || id.includes('mensual') || id.includes('rc_monthly')) return 'monthly';
+    if (id.includes('weekly') || id.includes('semanal') || id.includes('rc_weekly') || id.includes('semana') || id.includes('week')) return 'weekly';
+    return 'unknown';
+}
 
 export default function PricingScreen({ isOnboarding = false, onComplete }: { isOnboarding?: boolean; onComplete?: () => void }) {
     const router = useRouter();
-    const { user, updateProfile } = useStore();
-    const [selectedPlan, setSelectedPlan] = useState(user?.tier === 'pro' ? 'pro' : 'pro'); // Default to Pro for upsell
+    const insets = useSafeAreaInsets();
+    const { isPremium, purchasePackage, restorePurchases } = useSubscriptions();
+    const user = useStore((s) => s.user);
+    const hasAcceptedLegal = useStore((s) => s.hasAcceptedLegal);
+    const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+    const [packages, setPackages] = useState<PurchasesPackage[]>([]);
+    const [errorMessage, setErrorMessage] = useState('');
+    const [purchasing, setPurchasing] = useState<string | null>(null);
+    const [restoreMessage, setRestoreMessage] = useState<string | null>(null);
+    const [selected, setSelected] = useState<string | null>(null);
 
-    const handleSubscribe = async () => {
-        if (selectedPlan === user?.tier) {
-            Alert.alert("Plan Actual", "Ya tienes este plan activo.");
+    const loadOfferings = async () => {
+        if (Constants.appOwnership === 'expo') {
+            setStatus('unavailable');
+            setErrorMessage('Prueba en un build nativo (no Expo Go).');
             return;
         }
-
-        // Direct subscription without confirmation alert
+        setStatus('loading');
         try {
-            const creditsToAdd = selectedPlan === 'pro' ? 1500 : 400;
-            const newCredits = (user?.credits || 0) + creditsToAdd;
-
-            await updateProfile({
-                tier: selectedPlan as 'starter' | 'pro',
-                credits: newCredits
-            });
-
-            Alert.alert("Éxito", `Suscripción activada. Se han añadido ${creditsToAdd} créditos a tu cuenta.`);
-
-            if (isOnboarding && onComplete) {
-                onComplete();
-            } else {
-                router.back();
+            const offerings = await Purchases.getOfferings();
+            let pkgs = offerings.current?.availablePackages ?? offerings.all?.['default']?.availablePackages ?? [];
+            if (pkgs.length === 0 && offerings.all) {
+                const fallback = offerings.all['default'] ?? Object.values(offerings.all).find((o) => o.availablePackages?.length);
+                pkgs = fallback?.availablePackages ?? [];
             }
-        } catch (error) {
-            Alert.alert("Error", "No se pudo actualizar la suscripción");
+            if (pkgs.length > 0) {
+                const sorted = [...pkgs].sort((a, b) => {
+                    const order = { monthly: 0, weekly: 1, unknown: 2 };
+                    return order[classifyPackage(a)] - order[classifyPackage(b)];
+                });
+                setPackages(sorted);
+                setSelected(sorted[0]?.identifier ?? null);
+                setStatus('ready');
+                return;
+            }
+            setStatus('unavailable');
+            setErrorMessage('No hay planes disponibles. Usa un build nativo (no Expo Go) y comprueba la conexión.');
+        } catch (e: any) {
+            setStatus('error');
+            setErrorMessage(e?.message || 'Error al cargar planes.');
         }
     };
 
+    useEffect(() => {
+        loadOfferings();
+    }, []);
 
-
-    const handleClose = () => {
+    const handleDismiss = () => {
         if (isOnboarding && onComplete) {
             onComplete();
+            return;
+        }
+        // If coming from the post-login funnel (legal not yet accepted), go to legal next
+        if (!hasAcceptedLegal) {
+            router.replace('/legal');
         } else {
             router.back();
         }
     };
 
-    return (
-        <View style={styles.container}>
-            <SafeAreaView style={styles.safeArea}>
-                <ScrollView contentContainerStyle={styles.scrollContent}>
+    const handlePurchase = async () => {
+        const pkg = packages.find(p => p.identifier === selected);
+        if (!pkg || purchasing) return;
+        if (!user?.id) {
+            setRestoreMessage('Espera a que se cargue tu sesión e inténtalo de nuevo.');
+            return;
+        }
+        setPurchasing(pkg.identifier);
+        try {
+            await Purchases.logIn(user.id);
+            const ok = await purchasePackage(pkg);
+            if (ok) handleDismiss();
+        } finally {
+            setPurchasing(null);
+        }
+    };
 
-                    {/* Header - Modified for Onboarding */}
-                    <View style={styles.header}>
-                        <View style={{ flex: 1 }} />
+    const handleRestore = async () => {
+        if (purchasing) return;
+        setRestoreMessage(null);
+        setPurchasing('restore');
+        try {
+            const ok = await restorePurchases();
+            if (ok) handleDismiss();
+            else setRestoreMessage('No se encontraron compras anteriores.');
+        } finally {
+            setPurchasing(null);
+        }
+    };
 
-                        {/* Always show close button, but change behavior in onboarding to skip */}
-                        <TouchableOpacity onPress={handleClose} style={styles.closeButton}>
-                            <X size={24} color="#FFF" />
-                        </TouchableOpacity>
+    const handleManageSubscription = async () => {
+        try {
+            const ok = await restorePurchases();
+            if (!ok) {
+                setRestoreMessage('No hay suscripción activa. Si compraste, usa "Restaurar compras" primero.');
+                return;
+            }
+            await Purchases.showManageSubscriptions();
+        } catch {
+            try {
+                await Linking.openURL('https://apps.apple.com/account/subscriptions');
+            } catch {
+                Alert.alert(
+                    'Gestionar suscripción',
+                    'En el simulador no se puede abrir. En un iPhone real: Ajustes → [tu nombre] → Suscripciones.'
+                );
+            }
+        }
+    };
+
+    // --- LOADING ---
+    if (status === 'loading') {
+        return (
+            <View style={styles.center}>
+                <ActivityIndicator color="#D4FF00" size="large" />
+            </View>
+        );
+    }
+
+    // --- ERROR / UNAVAILABLE ---
+    if (status === 'unavailable' || status === 'error') {
+        const retry = async () => {
+            setStatus('loading');
+            try {
+                const offerings = await Purchases.getOfferings();
+                let pkgs = offerings.current?.availablePackages ?? offerings.all?.['default']?.availablePackages ?? [];
+                if (pkgs.length === 0 && offerings.all) {
+                    const fallback = (offerings.all['default'] ?? Object.values(offerings.all)[0])?.availablePackages ?? [];
+                    pkgs = fallback.length ? fallback : (Object.values(offerings.all).find((o) => o.availablePackages?.length)?.availablePackages ?? []);
+                }
+                if (pkgs.length > 0) {
+                    const sorted = [...pkgs].sort((a, b) => {
+                        const order = { monthly: 0, weekly: 1, unknown: 2 };
+                        return order[classifyPackage(a)] - order[classifyPackage(b)];
+                    });
+                    setPackages(sorted);
+                    setSelected(sorted[0]?.identifier ?? null);
+                    setStatus('ready');
+                } else {
+                    setStatus('unavailable');
+                    setErrorMessage('No hay planes disponibles. Usa un build nativo (no Expo Go).');
+                }
+            } catch (e: any) {
+                setStatus('error');
+                setErrorMessage(e?.message || 'Error al cargar planes.');
+            }
+        };
+        return (
+            <View style={styles.center}>
+                <Text style={styles.errorTitle}>Suscripciones no disponibles</Text>
+                <Text style={styles.errorSub}>{errorMessage}</Text>
+                <TouchableOpacity style={styles.primaryBtn} onPress={retry}>
+                    <Text style={styles.primaryBtnText}>Reintentar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.primaryBtn, { marginTop: 12, backgroundColor: 'transparent', borderWidth: 1, borderColor: '#444' }]} onPress={handleDismiss}>
+                    <Text style={[styles.primaryBtnText, { color: '#FFF' }]}>Cerrar</Text>
+                </TouchableOpacity>
+            </View>
+        );
+    }
+
+    // --- ALREADY SUBSCRIBED ---
+    if (isPremium) {
+        return (
+            <View style={[styles.container, { paddingTop: insets.top }]}>
+                <TouchableOpacity onPress={handleDismiss} style={styles.closeBtnTop}>
+                    <Text style={styles.closeIcon}>✕</Text>
+                </TouchableOpacity>
+
+                <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+                    <View style={styles.hero}>
+                        <Text style={styles.heroEmoji}>✨</Text>
+                        <Text style={styles.heroTitle}>Ya eres Premium</Text>
+                        <Text style={styles.heroSub}>
+                            Disfruta de todas las funciones sin límites.
+                        </Text>
                     </View>
 
-                    <Text style={styles.title}>Desbloquea todo el potencial</Text>
-                    <Text style={styles.subtitle}>Elige el plan que mejor se adapte a ti.</Text>
+                    <View style={styles.activeCard}>
+                        <Text style={styles.activeLabel}>TU PLAN</Text>
+                        <Text style={styles.activePlan}>Reply App Premium</Text>
+                        <Text style={styles.activeCredits}>{user?.credits ?? 0} créditos disponibles</Text>
+                    </View>
 
-                    {/* Plans */}
-                    <View style={styles.plansContainer}>
-                        {PLANS.map((plan) => {
-                            const isSelected = selectedPlan === plan.id;
-                            const isPro = plan.isPro;
+                    <TouchableOpacity
+                        style={styles.primaryBtn}
+                        onPress={handleManageSubscription}
+                        activeOpacity={0.85}
+                    >
+                        <Text style={styles.primaryBtnText}>Gestionar suscripción</Text>
+                    </TouchableOpacity>
 
-                            return (
-                                <TouchableOpacity
-                                    key={plan.id}
-                                    onPress={() => setSelectedPlan(plan.id)}
-                                    activeOpacity={0.9}
-                                    style={[
-                                        styles.planCardWrapper,
-                                        isSelected && { transform: [{ scale: 1.02 }] }
-                                    ]}
-                                >
-                                    <LinearGradient
-                                        colors={isSelected ? (isPro ? ['#D4FF00', '#88AA00'] : ['#444', '#222']) : ['#1E1E1E', '#121212']}
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 1 }}
-                                        style={[styles.planCard, isSelected && styles.selectedBorder]}
+                    <TouchableOpacity
+                        style={styles.restoreBtn}
+                        onPress={async () => {
+                            setRestoreMessage(null);
+                            const ok = await restorePurchases();
+                            if (ok) handleDismiss();
+                            else setRestoreMessage('No se encontraron compras. Si compraste, espera unos segundos e inténtalo de nuevo.');
+                        }}
+                    >
+                        <Text style={styles.restoreText}>Restaurar compras</Text>
+                    </TouchableOpacity>
+                    {restoreMessage && <Text style={styles.restoreMsg}>{restoreMessage}</Text>}
+
+                    <Text style={styles.manageSub}>
+                        Se abrirá la configuración de suscripciones de Apple donde puedes cambiar o cancelar tu plan.
+                    </Text>
+
+                    <TouchableOpacity style={styles.secondaryBtn} onPress={handleDismiss}>
+                        <Text style={styles.secondaryBtnText}>Volver</Text>
+                    </TouchableOpacity>
+                </ScrollView>
+            </View>
+        );
+    }
+
+    // --- PURCHASE FLOW ---
+    return (
+        <View style={[styles.container, { paddingTop: insets.top }]}>
+            <TouchableOpacity onPress={handleDismiss} style={styles.closeBtnTop}>
+                <Text style={styles.closeIcon}>✕</Text>
+            </TouchableOpacity>
+
+            <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+                <View style={styles.hero}>
+                    <Text style={styles.heroEmoji}>⚡</Text>
+                    <Text style={styles.heroTitle}>Desbloquea todo el poder</Text>
+                    <Text style={styles.heroSub}>
+                        Genera vídeos con IA, controla el movimiento y crea contenido profesional sin límites.
+                    </Text>
+                </View>
+
+                <View style={styles.features}>
+                    {[
+                        'Generaciones ilimitadas de vídeo',
+                        'Motion Control avanzado',
+                        'Máxima calidad y resolución',
+                        'Sin marcas de agua',
+                    ].map((feat, i) => (
+                        <View key={i} style={styles.featureRow}>
+                            <Text style={styles.featureCheck}>✓</Text>
+                            <Text style={styles.featureText}>{feat}</Text>
+                        </View>
+                    ))}
+                </View>
+
+                {/* Require account before payment */}
+                {!user ? (
+                    <View style={styles.createAccountCard}>
+                        <Text style={styles.createAccountTitle}>Crea una cuenta para suscribirte</Text>
+                        <Text style={styles.createAccountSub}>
+                            Necesitamos saber quién eres para asignarte los créditos correctamente.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.primaryBtn}
+                            onPress={() => router.push({ pathname: '/auth', params: { returnTo: '/pricing' } })}
+                            activeOpacity={0.85}
+                        >
+                            <Text style={styles.primaryBtnText}>Crear cuenta o iniciar sesión</Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : (
+                    <>
+                        <View style={styles.plans}>
+                            {packages.map((pkg) => {
+                                const type = classifyPackage(pkg);
+                                const meta = PLAN_META[type] || { name: 'Plan', credits: 0, period: '' };
+                                const isSelected = selected === pkg.identifier;
+
+                                return (
+                                    <TouchableOpacity
+                                        key={pkg.identifier}
+                                        style={[styles.planCard, isSelected && styles.planCardSelected]}
+                                        onPress={() => setSelected(pkg.identifier)}
+                                        activeOpacity={0.8}
                                     >
-                                        {plan.badge && (
+                                        {meta.badge && (
                                             <View style={styles.badge}>
-                                                <Text style={styles.badgeText}>{plan.badge}</Text>
+                                                <Text style={styles.badgeText}>{meta.badge}</Text>
                                             </View>
                                         )}
-
-                                        <View style={styles.planHeader}>
-                                            <View>
-                                                <Text style={[styles.planName, isSelected && isPro && { color: '#000' }]}>{plan.name}</Text>
-                                                <Text style={[styles.planCredits, isSelected && isPro && { color: '#000', opacity: 0.7 }]}>{plan.credits}</Text>
-                                            </View>
-                                            <View style={styles.priceContainer}>
-                                                <Text style={[styles.planPrice, isSelected && isPro && { color: '#000' }]}>{plan.price}</Text>
-                                                <Text style={[styles.planPeriod, isSelected && isPro && { color: '#000', opacity: 0.6 }]}>{plan.period}</Text>
+                                        <View style={styles.planRadio}>
+                                            <View style={[styles.radioOuter, isSelected && styles.radioOuterActive]}>
+                                                {isSelected && <View style={styles.radioInner} />}
                                             </View>
                                         </View>
-
-                                        {/* Simplified Features for Card */}
-                                        <View style={styles.miniFeatures}>
-                                            {plan.features.slice(0, 2).map((feat, i) => (
-                                                <Text key={i} style={[styles.miniFeatText, isSelected && isPro && { color: '#000', opacity: 0.8 }]}>• {feat}</Text>
-                                            ))}
+                                        <View style={styles.planInfo}>
+                                            <Text style={styles.planName}>{meta.name}</Text>
+                                            <Text style={styles.planCredits}>{meta.credits} créditos{meta.period}</Text>
                                         </View>
-                                    </LinearGradient>
+                                        <Text style={styles.planPrice}>
+                                            {pkg.product.priceString}<Text style={styles.planPeriod}>{meta.period}</Text>
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+
+                        {!user?.id ? (
+                            <View style={styles.createAccountCard}>
+                                <Text style={styles.createAccountTitle}>Crear cuenta para suscribirte</Text>
+                                <Text style={styles.createAccountSub}>
+                                    Necesitamos saber quién paga para asignarte los créditos correctamente.
+                                </Text>
+                                <TouchableOpacity
+                                    style={styles.primaryBtn}
+                                    onPress={() => router.push({ pathname: '/auth', params: { returnTo: '/pricing' } })}
+                                    activeOpacity={0.85}
+                                >
+                                    <Text style={styles.primaryBtnText}>Crear cuenta o iniciar sesión</Text>
                                 </TouchableOpacity>
-                            );
-                        })}
-                    </View>
-
-                    {/* Detailed Features */}
-                    <View style={styles.featuresList}>
-                        <Text style={styles.featuresTitle}>Incluido en todos los planes:</Text>
-                        {['Generación rápida', 'Sin anuncios', 'Actualizaciones semanales', 'Soporte prioritario'].map((f, i) => (
-                            <View key={i} style={styles.featureRow}>
-                                <Check size={16} color="#D4FF00" />
-                                <Text style={styles.featureText}>{f}</Text>
                             </View>
-                        ))}
-                    </View>
+                        ) : (
+                            <TouchableOpacity
+                                style={[styles.primaryBtn, !!purchasing && styles.primaryBtnDisabled]}
+                                onPress={handlePurchase}
+                                disabled={!!purchasing}
+                                activeOpacity={0.85}
+                            >
+                                {purchasing && purchasing !== 'restore' ? (
+                                    <ActivityIndicator color="#000" size="small" />
+                                ) : (
+                                    <Text style={styles.primaryBtnText}>Suscribirse</Text>
+                                )}
+                            </TouchableOpacity>
+                        )}
 
-                    {/* Legal Links */}
-                    <View style={styles.legalLinks}>
-                        <TouchableOpacity onPress={() => router.push('/privacy')} style={styles.legalBtn}>
-                            <Text style={styles.legalText}>Privacidad</Text>
-                        </TouchableOpacity>
-                        <Text style={styles.legalDivider}>•</Text>
-                        <TouchableOpacity onPress={() => router.push('/terms')} style={styles.legalBtn}>
-                            <Text style={styles.legalText}>Términos</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                </ScrollView>
-
-                {/* Sticky Footer */}
-                <View style={styles.footer}>
-                    <TouchableOpacity style={styles.ctaButton} onPress={handleSubscribe}>
-                        <LinearGradient
-                            colors={['#D4FF00', '#AACC00']}
-                            style={styles.gradientBtn}
+                        <TouchableOpacity
+                            style={styles.restoreBtn}
+                            onPress={handleRestore}
+                            disabled={!!purchasing}
                         >
-                            <Text style={styles.ctaText}>
-                                {isOnboarding ? 'Comenzar ahora' : (selectedPlan === user?.tier ? 'Plan Actual' : `Suscribirse a ${selectedPlan.toUpperCase()}`)}
-                            </Text>
-                        </LinearGradient>
-                    </TouchableOpacity>
-                    <Text style={styles.disclaimer}>Cancelable en cualquier momento desde los ajustes de Apple.</Text>
-                </View>
-            </SafeAreaView>
+                            {purchasing === 'restore' ? (
+                                <ActivityIndicator color="#888" size="small" />
+                            ) : (
+                                <Text style={styles.restoreText}>Restaurar compras</Text>
+                            )}
+                        </TouchableOpacity>
+                        {restoreMessage && <Text style={styles.restoreMsg}>{restoreMessage}</Text>}
+
+                        <Text style={styles.legal}>
+                            El pago se carga a tu cuenta de Apple. La suscripción se renueva automáticamente a menos que la canceles al menos 24 horas antes del fin del periodo actual. Puedes gestionar tu suscripción en Ajustes de tu dispositivo.
+                        </Text>
+                    </>
+                )}
+            </ScrollView>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#000',
-    },
-    safeArea: {
-        flex: 1,
-    },
-    scrollContent: {
-        paddingHorizontal: 20,
-        paddingBottom: 140,
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginTop: 10,
-        marginBottom: 20,
-    },
-    restoreBtn: {
-        padding: 8,
-    },
-    restoreText: {
-        color: '#888',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    closeButton: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+    container: { flex: 1, backgroundColor: '#000' },
+    center: { flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center', padding: 32 },
+
+    closeBtnTop: {
+        position: 'absolute', top: 56, right: 20, zIndex: 10,
+        width: 32, height: 32, borderRadius: 16,
         backgroundColor: 'rgba(255,255,255,0.1)',
-        justifyContent: 'center',
-        alignItems: 'center',
+        justifyContent: 'center', alignItems: 'center',
     },
-    title: {
-        fontSize: 32,
-        fontWeight: '800',
-        color: '#FFF',
-        marginBottom: 8,
-        letterSpacing: -0.5,
-    },
-    subtitle: {
-        fontSize: 16,
-        color: '#888',
-        marginBottom: 32,
-    },
-    plansContainer: {
-        gap: 16,
-        marginBottom: 32,
-    },
-    planCardWrapper: {
-        borderRadius: 24,
-        shadowColor: "#000",
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 5,
-    },
-    planCard: {
-        borderRadius: 24,
-        padding: 24,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
-    },
-    selectedBorder: {
-        borderColor: 'transparent',
-    },
-    badge: {
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        backgroundColor: '#FF2D55',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderTopRightRadius: 24,
-        borderBottomLeftRadius: 16,
-    },
-    badgeText: {
-        color: '#FFF',
-        fontSize: 11,
-        fontWeight: '800',
-    },
-    planHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 16,
-    },
-    planName: {
-        fontSize: 24,
-        fontWeight: '800',
-        color: '#FFF',
-        marginBottom: 4,
-    },
-    planCredits: {
-        fontSize: 14,
-        color: '#D4FF00',
-        fontWeight: '700',
-    },
-    priceContainer: {
-        alignItems: 'flex-end',
-    },
-    planPrice: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFF',
-    },
-    planPeriod: {
-        fontSize: 12,
-        color: '#888',
-    },
-    miniFeatures: {
-        gap: 4,
-    },
-    miniFeatText: {
-        color: '#CCC',
-        fontSize: 13,
-    },
-    featuresList: {
-        backgroundColor: '#111',
+    closeIcon: { color: '#FFF', fontSize: 16 },
+
+    scroll: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 48 },
+
+    hero: { alignItems: 'center', marginBottom: 28 },
+    heroEmoji: { fontSize: 48, marginBottom: 12 },
+    heroTitle: { color: '#FFF', fontSize: 26, fontWeight: '800', textAlign: 'center', marginBottom: 8 },
+    heroSub: { color: '#999', fontSize: 15, textAlign: 'center', lineHeight: 22, paddingHorizontal: 8 },
+
+    // Active subscription
+    activeCard: {
+        backgroundColor: '#141414',
         borderRadius: 20,
-        padding: 20,
-        gap: 12,
-        marginBottom: 30,
+        padding: 24,
+        borderWidth: 2,
+        borderColor: '#D4FF00',
+        alignItems: 'center',
+        marginBottom: 24,
     },
-    featuresTitle: {
-        color: '#666',
-        fontSize: 14,
-        fontWeight: '600',
-        marginBottom: 4,
-        textTransform: 'uppercase',
+    activeLabel: { color: '#888', fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 6 },
+    activePlan: { color: '#FFF', fontSize: 22, fontWeight: '800', marginBottom: 6 },
+    activeCredits: { color: '#D4FF00', fontSize: 16, fontWeight: '700' },
+
+    manageSub: { color: '#666', fontSize: 12, textAlign: 'center', marginTop: 8, marginBottom: 16, lineHeight: 18 },
+
+    secondaryBtn: {
+        borderRadius: 14,
+        paddingVertical: 14,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#333',
     },
-    featureRow: {
+    secondaryBtnText: { color: '#999', fontSize: 16, fontWeight: '600' },
+
+    // Features
+    features: { marginBottom: 28 },
+    featureRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+    featureCheck: { color: '#D4FF00', fontSize: 18, fontWeight: '700', marginRight: 12, width: 22 },
+    featureText: { color: '#DDD', fontSize: 15 },
+
+    // Plans
+    plans: { gap: 12, marginBottom: 24 },
+    planCard: {
+        backgroundColor: '#141414',
+        borderRadius: 16,
+        padding: 16,
         flexDirection: 'row',
-        gap: 12,
         alignItems: 'center',
+        borderWidth: 2,
+        borderColor: '#222',
     },
-    featureText: {
-        color: '#EEE',
-        fontSize: 15,
-        fontWeight: '500',
+    planCardSelected: { borderColor: '#D4FF00', backgroundColor: '#1A1A0A' },
+
+    badge: {
+        position: 'absolute', top: -10, right: 16,
+        backgroundColor: '#D4FF00', borderRadius: 8,
+        paddingHorizontal: 10, paddingVertical: 3,
     },
-    legalLinks: {
-        flexDirection: 'row',
-        justifyContent: 'center',
+    badgeText: { color: '#000', fontSize: 11, fontWeight: '800' },
+
+    planRadio: { marginRight: 14 },
+    radioOuter: {
+        width: 22, height: 22, borderRadius: 11,
+        borderWidth: 2, borderColor: '#444',
+        justifyContent: 'center', alignItems: 'center',
+    },
+    radioOuterActive: { borderColor: '#D4FF00' },
+    radioInner: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#D4FF00' },
+
+    planInfo: { flex: 1 },
+    planName: { color: '#FFF', fontSize: 17, fontWeight: '700' },
+    planCredits: { color: '#999', fontSize: 13, marginTop: 2 },
+
+    planPrice: { color: '#FFF', fontSize: 18, fontWeight: '700' },
+    planPeriod: { color: '#888', fontSize: 13, fontWeight: '400' },
+
+    primaryBtn: {
+        backgroundColor: '#D4FF00',
+        borderRadius: 14,
+        paddingVertical: 16,
         alignItems: 'center',
-        gap: 12,
-        marginBottom: 20,
-    },
-    legalBtn: {
-        padding: 8,
-    },
-    legalText: {
-        color: '#666',
-        fontSize: 12,
-    },
-    legalDivider: {
-        color: '#444',
-    },
-    footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        padding: 20,
-        backgroundColor: 'rgba(0,0,0,0.9)',
-        borderTopWidth: 1,
-        borderTopColor: '#222',
-        alignItems: 'center',
-    },
-    ctaButton: {
-        width: '100%',
-        height: 56,
-        borderRadius: 28,
-        overflow: 'hidden',
         marginBottom: 12,
     },
-    gradientBtn: {
-        width: '100%',
-        height: '100%',
-        justifyContent: 'center',
+    primaryBtnDisabled: { opacity: 0.6 },
+    primaryBtnText: { color: '#000', fontSize: 17, fontWeight: '800' },
+
+    restoreBtn: { alignItems: 'center', paddingVertical: 10 },
+    restoreText: { color: '#888', fontSize: 14 },
+    restoreMsg: { color: '#888', fontSize: 13, textAlign: 'center', marginTop: 4 },
+
+    legal: { color: '#444', fontSize: 11, textAlign: 'center', marginTop: 20, lineHeight: 16 },
+
+    createAccountCard: {
+        backgroundColor: '#1A1A0A',
+        borderRadius: 20,
+        padding: 24,
+        borderWidth: 2,
+        borderColor: '#D4FF00',
         alignItems: 'center',
+        marginBottom: 24,
     },
-    ctaText: {
-        color: '#000',
-        fontSize: 18,
-        fontWeight: '800',
-        letterSpacing: 0.5,
-    },
-    disclaimer: {
-        color: '#444',
-        fontSize: 11,
-        textAlign: 'center',
-    }
+    createAccountTitle: { color: '#FFF', fontSize: 18, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
+    createAccountSub: { color: '#999', fontSize: 14, textAlign: 'center', lineHeight: 20, marginBottom: 20 },
+
+    errorTitle: { color: '#FFF', fontSize: 22, fontWeight: '700', textAlign: 'center', marginBottom: 12 },
+    errorSub: { color: '#888', fontSize: 14, textAlign: 'center', marginBottom: 28, lineHeight: 20 },
 });
