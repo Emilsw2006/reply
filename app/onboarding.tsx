@@ -12,13 +12,11 @@ import { useStore } from '../lib/store';
 import { LinearGradient } from 'expo-linear-gradient';
 import PricingScreen from './pricing';
 import Svg, { Path } from 'react-native-svg';
-import { acceptLegal } from '../lib/legal';
 import { openAppStoreReview } from '../lib/appStore';
 
 const { width, height } = Dimensions.get('window');
 
 const STEPS = [
-    { id: 'legal_acceptance', type: 'legal_acceptance' },
     { id: 'experience', type: 'question_binary' },
     { id: 'usage', type: 'selection_single' },
     { id: 'name', type: 'name_input' },
@@ -42,81 +40,6 @@ const USAGE_OPTIONS = [
     { id: 'none', label: 'Para nada' },
 ];
 
-// ─── LEGAL ACCEPTANCE SCREEN ─────────────────────────────────────────────────
-const LegalAcceptance = ({ onNext }: { onNext: () => void }) => {
-    const router = useRouter();
-    const [accepted, setAccepted] = useState(false);
-
-    const handleAccept = async () => {
-        await acceptLegal();
-        onNext();
-    };
-
-    return (
-        <View style={styles.legalContainer}>
-            <View style={styles.legalHeader}>
-                <Text style={styles.legalAppName}>INFLU AI</Text>
-                <Text style={styles.legalTitle}>Términos y Privacidad</Text>
-                <Text style={styles.legalSubtitle}>
-                    Para continuar, lee los documentos legales y acepta los términos.
-                </Text>
-            </View>
-
-            <View>
-                <Text style={styles.legalLinksHint}>Toca para abrir y leer:</Text>
-                <View style={styles.legalLinksBox}>
-                    <TouchableOpacity
-                        style={styles.legalLinkRow}
-                        onPress={() => router.push('/terms')}
-                        activeOpacity={0.7}
-                    >
-                        <Text style={styles.legalLinkIcon}>📄</Text>
-                        <View style={styles.legalLinkTextBox}>
-                            <Text style={styles.legalLinkTitle}>Términos y Condiciones</Text>
-                            <Text style={styles.legalLinkUrl}>Ver documento completo</Text>
-                        </View>
-                        <ChevronRight size={20} color="#D4FF00" />
-                    </TouchableOpacity>
-                    <View style={styles.legalDivider} />
-                    <TouchableOpacity
-                        style={styles.legalLinkRow}
-                        onPress={() => router.push('/privacy')}
-                        activeOpacity={0.7}
-                    >
-                        <Text style={styles.legalLinkIcon}>🔒</Text>
-                        <View style={styles.legalLinkTextBox}>
-                            <Text style={styles.legalLinkTitle}>Política de Privacidad</Text>
-                            <Text style={styles.legalLinkUrl}>Ver documento completo</Text>
-                        </View>
-                        <ChevronRight size={20} color="#D4FF00" />
-                    </TouchableOpacity>
-                </View>
-
-                <TouchableOpacity
-                    style={styles.legalCheckRow}
-                    onPress={() => setAccepted(a => !a)}
-                    activeOpacity={0.8}
-                >
-                    <View style={[styles.legalCheckbox, accepted && styles.legalCheckboxChecked]}>
-                        {accepted && <Check size={14} color="#000" strokeWidth={3} />}
-                    </View>
-                    <Text style={styles.legalCheckLabel}>
-                        He leído y acepto los Términos y Condiciones y la Política de Privacidad
-                    </Text>
-                </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-                style={[styles.legalCtaBtn, !accepted && styles.legalCtaBtnDisabled]}
-                onPress={handleAccept}
-                disabled={!accepted}
-                activeOpacity={0.85}
-            >
-                <Text style={styles.legalCtaBtnText}>Aceptar y Continuar</Text>
-            </TouchableOpacity>
-        </View>
-    );
-};
 
 // ─── SCREEN 1: MEDIA TOP + ANSWER BUTTONS ────────────────────────────────────
 const QuestionBinary = ({ onNext }: { onNext: (val: string) => void }) => {
@@ -542,7 +465,6 @@ export default function OnboardingScreen() {
 
     const renderContent = () => {
         switch (currentStep.type) {
-            case 'legal_acceptance': return <LegalAcceptance onNext={() => nextStep()} />;
             case 'question_binary': return <QuestionBinary onNext={(val) => nextStep(val)} />;
             case 'selection_multi': return <UserIntent onNext={(val) => nextStep(val)} />;
             case 'selection_single': return <CurrentUsage onNext={(val) => nextStep(val)} />;
