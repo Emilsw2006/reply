@@ -17,7 +17,7 @@ export default function KlingGuideScreen() {
 
             {/* Full-screen image */}
             <Image
-                source={require('../../assets/kling-guide.png')}
+                source={require('../../assets/kling-guide.jpg')}
                 style={styles.image}
                 resizeMode="contain"
             />
