@@ -12,31 +12,18 @@ import { useStore } from '../lib/store';
 import { LinearGradient } from 'expo-linear-gradient';
 import PricingScreen from './pricing';
 import Svg, { Path } from 'react-native-svg';
+import { acceptLegal } from '../lib/legal';
+import { openAppStoreReview } from '../lib/appStore';
 
 const { width, height } = Dimensions.get('window');
 
 const STEPS = [
-    { id: 'intro', type: 'video_hero' },
-    { id: 'realism', type: 'comparison' },
+    { id: 'legal_acceptance', type: 'legal_acceptance' },
     { id: 'experience', type: 'question_binary' },
     { id: 'usage', type: 'selection_single' },
     { id: 'name', type: 'name_input' },
     { id: 'intent', type: 'selection_multi' },
-    // Explanation Steps (Before Choice)
-    { id: 'explain_influencer', type: 'explain_influencer' },
-    { id: 'explain_freedom', type: 'explain_freedom' },
-    // Choice
-    { id: 'choose_path', type: 'choose_path' },
-    // 2 New Strategy Screens (Wow/Standout & FOMO/Pain)
-    { id: 'wow_standout', type: 'wow_standout' },
-    { id: 'fomo_pain', type: 'fomo_pain' },
-    // App Review Step (Before functionalities)
-    { id: 'app_review', type: 'app_review' },
-    // Functionality & Close
-    { id: 'app_demo_home', type: 'app_demo_home' },
-    { id: 'app_demo_create', type: 'app_demo_create' },
     { id: 'wow_close', type: 'wow_close' },
-    // End with Paywall
     { id: 'paywall', type: 'paywall' },
 ];
 
@@ -54,6 +41,82 @@ const USAGE_OPTIONS = [
     { id: 'auto', label: 'Automatizaciones' },
     { id: 'none', label: 'Para nada' },
 ];
+
+// ─── LEGAL ACCEPTANCE SCREEN ─────────────────────────────────────────────────
+const LegalAcceptance = ({ onNext }: { onNext: () => void }) => {
+    const router = useRouter();
+    const [accepted, setAccepted] = useState(false);
+
+    const handleAccept = async () => {
+        await acceptLegal();
+        onNext();
+    };
+
+    return (
+        <View style={styles.legalContainer}>
+            <View style={styles.legalHeader}>
+                <Text style={styles.legalAppName}>INFLU AI</Text>
+                <Text style={styles.legalTitle}>Términos y Privacidad</Text>
+                <Text style={styles.legalSubtitle}>
+                    Para continuar, lee los documentos legales y acepta los términos.
+                </Text>
+            </View>
+
+            <View>
+                <Text style={styles.legalLinksHint}>Toca para abrir y leer:</Text>
+                <View style={styles.legalLinksBox}>
+                    <TouchableOpacity
+                        style={styles.legalLinkRow}
+                        onPress={() => router.push('/terms')}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={styles.legalLinkIcon}>📄</Text>
+                        <View style={styles.legalLinkTextBox}>
+                            <Text style={styles.legalLinkTitle}>Términos y Condiciones</Text>
+                            <Text style={styles.legalLinkUrl}>Ver documento completo</Text>
+                        </View>
+                        <ChevronRight size={20} color="#D4FF00" />
+                    </TouchableOpacity>
+                    <View style={styles.legalDivider} />
+                    <TouchableOpacity
+                        style={styles.legalLinkRow}
+                        onPress={() => router.push('/privacy')}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={styles.legalLinkIcon}>🔒</Text>
+                        <View style={styles.legalLinkTextBox}>
+                            <Text style={styles.legalLinkTitle}>Política de Privacidad</Text>
+                            <Text style={styles.legalLinkUrl}>Ver documento completo</Text>
+                        </View>
+                        <ChevronRight size={20} color="#D4FF00" />
+                    </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity
+                    style={styles.legalCheckRow}
+                    onPress={() => setAccepted(a => !a)}
+                    activeOpacity={0.8}
+                >
+                    <View style={[styles.legalCheckbox, accepted && styles.legalCheckboxChecked]}>
+                        {accepted && <Check size={14} color="#000" strokeWidth={3} />}
+                    </View>
+                    <Text style={styles.legalCheckLabel}>
+                        He leído y acepto los Términos y Condiciones y la Política de Privacidad
+                    </Text>
+                </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+                style={[styles.legalCtaBtn, !accepted && styles.legalCtaBtnDisabled]}
+                onPress={handleAccept}
+                disabled={!accepted}
+                activeOpacity={0.85}
+            >
+                <Text style={styles.legalCtaBtnText}>Aceptar y Continuar</Text>
+            </TouchableOpacity>
+        </View>
+    );
+};
 
 // ─── SCREEN 1: MEDIA TOP + ANSWER BUTTONS ────────────────────────────────────
 const QuestionBinary = ({ onNext }: { onNext: (val: string) => void }) => {
@@ -114,238 +177,9 @@ const PhoneMockup = ({ children }: { children?: React.ReactNode }) => (
     </View>
 );
 
-// ─── SCREEN 2: PHONE MOCKUP HERO (reference layout) ──────────────────────────
-const VideoHero = ({ onNext, onLogin }: { onNext: () => void, onLogin: () => void }) => {
-    const translateX = useRef(new Animated.Value(0)).current;
-
-    const panResponder = useRef(
-        PanResponder.create({
-            onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 10,
-            onPanResponderMove: (_, gs) => {
-                if (gs.dx < 0) translateX.setValue(gs.dx);
-            },
-            onPanResponderRelease: (_, gs) => {
-                if (gs.dx < -80) {
-                    Animated.timing(translateX, {
-                        toValue: -width,
-                        duration: 250,
-                        useNativeDriver: true,
-                    }).start(() => onNext());
-                } else {
-                    Animated.spring(translateX, { toValue: 0, useNativeDriver: true }).start();
-                }
-            },
-        })
-    ).current;
-
-    return (
-        <Animated.View
-            style={[styles.heroScreen, { transform: [{ translateX }] }]}
-            {...panResponder.panHandlers}
-        >
-            {/* TOP: iPhone frame with video playing inside, floating on black */}
-            <View style={styles.mockupContainer}>
-                <PhoneMockup>
-                    <Video
-                        source={require('../assets/videos/onboarding_hero.mp4')}
-                        style={{ width: '100%', height: '100%' }}
-                        resizeMode={ResizeMode.COVER}
-                        shouldPlay
-                        isLooping
-                        isMuted
-                    />
-                </PhoneMockup>
-
-            </View>
-
-            {/* BOTTOM: Title + social proof + CTA */}
-            <View style={styles.heroBottom}>
-                <Text style={[styles.heroMainTitle, { textAlign: 'left' }]} numberOfLines={2} adjustsFontSizeToFit>Genera videos de{`\n`}Motion Control en 3 clicks.</Text>
-
-                {/* Rating / Tech Badge */}
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={{ color: '#888', fontSize: 13, fontWeight: '500', marginRight: 8 }}>Kling AI Technology</Text>
-                    <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '700', marginRight: 4 }}>4.9/5</Text>
-                    <Text style={{ color: '#D4FF00', fontSize: 13, letterSpacing: 2 }}>★★★★★</Text>
-                </View>
-
-                {/* CTA */}
-                <TouchableOpacity style={styles.heroCta} onPress={() => onNext()} activeOpacity={0.85}>
-                    <Text style={styles.heroCtaText}>Empezar ahora</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={onLogin} activeOpacity={0.7}>
-                    <Text style={styles.heroSecondaryLink}>Ya tengo una cuenta</Text>
-                </TouchableOpacity>
-            </View>
-        </Animated.View>
-    );
-};
-
-// ─── SCREEN 3: BEFORE/AFTER CARD + HOLD BUTTON ────────────────────────────────
-const RealismComparison = ({ onNext }: { onNext: () => void }) => {
-    // Before/after divider - AUTOMATIC ANIMATION
-    const dividerAnim = useRef(new Animated.Value(0)).current;
-
-    // Hold button state
-    const holdAnim = useRef(new Animated.Value(0)).current;
-    const [isHolding, setIsHolding] = useState(false);
-
-    // Animate Divider Loop
-    useEffect(() => {
-        Animated.loop(
-            Animated.sequence([
-                Animated.timing(dividerAnim, { toValue: 1, duration: 2000, useNativeDriver: false }), // Left to Right
-                Animated.timing(dividerAnim, { toValue: 0, duration: 2000, useNativeDriver: false })  // Right to Left
-            ])
-        ).start();
-    }, []);
-
-    // Hold Button Logic
-    const handlePressIn = () => {
-        setIsHolding(true);
-        Animated.timing(holdAnim, {
-            toValue: 1,
-            duration: 2000, // 2 seconds hold
-            useNativeDriver: false,
-        }).start(({ finished }) => {
-            if (finished) {
-                onNext();
-            }
-        });
-    };
-
-    const handlePressOut = () => {
-        setIsHolding(false);
-        Animated.timing(holdAnim, {
-            toValue: 0,
-            duration: 300,
-            useNativeDriver: false,
-        }).start();
-    };
-
-    const CARD_H = height * 0.45; // Reduced height
-    const CARD_W = width - 48;
-
-    // Interpolate animated value to percentage width (0.2 to 0.8 range to avoid edges)
-    const dividerWidth = dividerAnim.interpolate({
-        inputRange: [0, 1],
-        outputRange: [CARD_W * 0.2, CARD_W * 0.8]
-    });
-
-    return (
-        <View style={styles.heroScreen}>
-            {/* ── Before/After Card (In mockup container space) ── */}
-            <View style={styles.mockupContainer}>
-                <View style={[styles.baCard, { height: CARD_H, width: CARD_W }]}>
-                    {/* AFTER (right side — full width underneath) */}
-                    <Video
-                        source={{ uri: 'https://cdn.pixabay.com/video/2023/10/22/186115-877653483_tiny.mp4' }}
-                        style={StyleSheet.absoluteFillObject}
-                        resizeMode={ResizeMode.COVER}
-                        shouldPlay isLooping isMuted
-                    />
-
-                    {/* BEFORE (left side — clipped by divider) */}
-                    <Animated.View style={[StyleSheet.absoluteFillObject, { width: dividerWidth, overflow: 'hidden' }]}>
-                        <Video
-                            source={{ uri: 'https://cdn.pixabay.com/video/2024/02/09/199958-911693740_tiny.mp4' }}
-                            style={{ width: CARD_W, height: CARD_H }}
-                            resizeMode={ResizeMode.COVER}
-                            shouldPlay isLooping isMuted
-                        />
-                    </Animated.View>
-
-                    {/* Divider line (Automatic) */}
-                    <Animated.View style={[styles.baDivider, { left: dividerWidth }]} />
-                </View>
-            </View>
-
-            {/* ── Text section (In heroBottom space) ── */}
-            <View style={styles.heroBottom}>
-                {/* Title exact match to VideoHero */}
-                <Text style={[styles.heroMainTitle, { textAlign: 'left' }]} numberOfLines={2} adjustsFontSizeToFit>Consigue resultados hiperrealistas en 3 clicks.</Text>
-
-                {/* Rating / Tech Badge - EXACTLY AS VIDEOHERO */}
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={{ color: '#888', fontSize: 13, fontWeight: '500', marginRight: 8 }}>Kling AI Technology</Text>
-                    <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '700', marginRight: 4 }}>4.9/5</Text>
-                    <Text style={{ color: '#D4FF00', fontSize: 13, letterSpacing: 2 }}>★★★★★</Text>
-                </View>
-
-                {/* ── Hold to Continue Button ── */}
-                <View style={{ alignItems: 'center', width: '100%', marginBottom: 10 }}>
-                    <TouchableOpacity
-                        activeOpacity={1}
-                        onPressIn={handlePressIn}
-                        onPressOut={handlePressOut}
-                        style={styles.holdBtnCircle}
-                    >
-                        {/* Ring BG */}
-                        <View style={[styles.holdBtnRing, { borderColor: 'transparent', borderWidth: 0 }]} />
-
-                        {/* Filling Circle */}
-                        <Animated.View style={[
-                            styles.holdBtnFill,
-                            {
-                                transform: [{ scale: holdAnim }],
-                                opacity: holdAnim.interpolate({ inputRange: [0, 0.1], outputRange: [0, 1] })
-                            }
-                        ]} />
-
-                        {/* Text/Icon */}
-                        <Text style={{ color: '#FFF', fontSize: 16, fontWeight: '700', zIndex: 10 }}>PULSA</Text>
-                    </TouchableOpacity>
-                </View>
-            </View>
-        </View>
-    );
-};
-
-// ─── MECHANIC 4: TAP TO FILL CIRCLE ──────────────────────────────────────────
-const MarketStats = ({ onNext }: { onNext: () => void }) => {
-    const [taps, setTaps] = useState(0);
-    const TOTAL = 8;
-    const scale = useRef(new Animated.Value(1)).current;
-
-    const handleTap = () => {
-        const next = taps + 1;
-        setTaps(next);
-        Animated.sequence([
-            Animated.spring(scale, { toValue: 1.15, useNativeDriver: true }),
-            Animated.spring(scale, { toValue: 1, useNativeDriver: true }),
-        ]).start();
-        if (next >= TOTAL) {
-            setTimeout(() => onNext(), 300);
-        }
-    };
-
-    const pct = Math.min(taps / TOTAL, 1);
-
-    return (
-        <View style={styles.centerContainer}>
-            <Text style={styles.mechLabel}>TOCA PARA LLENAR EL CIRCULO</Text>
-            <View style={styles.statCard}>
-                <Text style={styles.statNumber}>83%</Text>
-                <Text style={styles.statText}>de los creadores ya usan IA</Text>
-            </View>
-            <TouchableOpacity onPress={handleTap} activeOpacity={0.8}>
-                <Animated.View style={[styles.circleContainer, { transform: [{ scale }] }]}>
-                    <View style={[styles.circleBg, { borderColor: pct > 0 ? '#D4FF00' : '#333' }]}>
-                        <Text style={styles.circleCount}>{taps}/{TOTAL}</Text>
-                        <Text style={styles.circleSub}>taps</Text>
-                    </View>
-                </Animated.View>
-            </TouchableOpacity>
-            <Text style={styles.hintText}>
-                {taps === 0 ? 'Toca el circulo' : taps < TOTAL ? `${TOTAL - taps} taps mas...` : 'Perfecto!'}
-            </Text>
-        </View>
-    );
-};
-
 // ─── SHARED: QUESTION SCREEN LAYOUT ───────────────────────────────────────────
 
-const TOTAL_Q_STEPS = 4; // Updated from 3 to 4
+const TOTAL_Q_STEPS = 4; // Updated to match remaining questions
 
 const QuestionScreen = ({
     stepNum, title, subtitle, children, onContinue, canContinue, onBack,
@@ -644,272 +478,6 @@ const SimplicityScreen = ({
     );
 };
 
-// ─── 6a. EXPLAIN INFLUENCER ──────────────────────────────────────────────────
-const ExplainInfluencer = ({ onNext }: { onNext: () => void }) => (
-    <SimplicityScreen
-        stepLabel={`4/${TOTAL_Q_STEPS}`}
-        title="Motion Control"
-        headline="Crea tu propio Influencer AI."
-        subheadline=""
-        reinforcement="La nueva era de la influencia."
-        onNext={onNext}
-        visual={
-            <View style={styles.simplicityVisualBox}>
-                <Image
-                    source={{ uri: 'https://images.unsplash.com/photo-1616766098956-c81f12114571?q=80&w=600' }}
-                    style={styles.simplicityImage}
-                />
-                <LinearGradient colors={['transparent', '#000']} style={StyleSheet.absoluteFill} />
-            </View>
-        }
-    />
-);
-
-// ─── 6b. EXPLAIN FREEDOM ──────────────────────────────────────────────────────
-const ExplainFreedom = ({ onNext }: { onNext: () => void }) => (
-    <SimplicityScreen
-        stepLabel={`4/${TOTAL_Q_STEPS}`}
-        title="Motion Control"
-        headline="Libertad Creativa Total."
-        subheadline=""
-        reinforcement="Tu imaginación es el único límite."
-        onNext={onNext}
-        visual={
-            <View style={styles.simplicityVisualBox}>
-                <Image
-                    source={{ uri: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=800' }}
-                    style={styles.simplicityImage}
-                />
-                <LinearGradient colors={['transparent', '#000']} style={StyleSheet.absoluteFill} />
-            </View>
-        }
-    />
-);
-
-// ─── 6c. CHOOSE PATH ────────────────────────────────────────────────────────
-// ─── 6c. CHOOSE PATH (Refactored to match Simplicity style) ───────────────────
-const ChoosePath = ({ onNext }: { onNext: (path: string) => void }) => {
-    const [selected, setSelected] = useState<string | null>(null);
-
-    return (
-        <View style={[styles.simplicityContainer, { paddingBottom: 15 }]}>
-            {/* Header Area */}
-            <View style={{ position: 'absolute', top: 16, left: 24, zIndex: 10, flexDirection: 'row', gap: 8 }}>
-                <Text style={styles.qStepNum}>4/{TOTAL_Q_STEPS}</Text>
-            </View>
-
-            {/* Visual Section (Moved even higher UP) */}
-            <View style={[styles.simplicityVisual, { flex: 0.45, marginTop: -250, marginBottom: 50 }]}>
-                <View style={styles.simplicityVisualBox}>
-                    <Video
-                        source={{ uri: 'https://cdn.pixabay.com/video/2023/04/28/160759-822167664_tiny.mp4' }} // Abstract/Tech video
-                        style={styles.simplicityImage}
-                        resizeMode={ResizeMode.COVER}
-                        shouldPlay isLooping isMuted
-                    />
-                    {/* Partial gradient at bottom */}
-                    <LinearGradient
-                        colors={['transparent', 'transparent', 'rgba(0,0,0,0.8)']}
-                        style={StyleSheet.absoluteFill}
-                    />
-                </View>
-            </View>
-
-            {/* Content Section (Lowered, title closer to buttons) */}
-            <View style={[styles.simplicityContent, { gap: 10 }]}>
-                <Text style={styles.simplicityHead}>¿Cuál es tu objetivo?</Text>
-
-                <View style={{ gap: 10 }}>
-                    <TouchableOpacity
-                        style={[styles.pathCard, selected === 'influencer' && styles.pathCardSelected]}
-                        onPress={() => setSelected('influencer')}
-                        activeOpacity={0.8}
-                    >
-                        <View style={styles.pathIconBox}>
-                            <User color={selected === 'influencer' ? '#000' : '#FFF'} size={24} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={[styles.pathTitle, selected === 'influencer' && styles.pathTitleSelected]}>Influencer de IA</Text>
-                            <Text style={styles.pathDesc}>Quiero ser una estrella virtual.</Text>
-                        </View>
-                        {selected === 'influencer' && <View style={styles.checkCircle}><Check size={14} color="#000" /></View>}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.pathCard, selected === 'freedom' && styles.pathCardSelected]}
-                        onPress={() => setSelected('freedom')}
-                        activeOpacity={0.8}
-                    >
-                        <View style={styles.pathIconBox}>
-                            <Sparkles color={selected === 'freedom' ? '#000' : '#FFF'} size={24} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={[styles.pathTitle, selected === 'freedom' && styles.pathTitleSelected]}>Libertad Creativa</Text>
-                            <Text style={styles.pathDesc}>Quiero crear arte sin límites.</Text>
-                        </View>
-                        {selected === 'freedom' && <View style={styles.checkCircle}><Check size={14} color="#000" /></View>}
-                    </TouchableOpacity>
-                </View>
-
-                {/* Button logic */}
-                <TouchableOpacity
-                    style={[styles.simplicityBtn, !selected && { opacity: 0.5 }]}
-                    onPress={() => selected && onNext(selected)}
-                    disabled={!selected}
-                    activeOpacity={0.8}
-                >
-                    <Text style={styles.simplicityBtnText}>Continuar</Text>
-                </TouchableOpacity>
-            </View>
-        </View >
-    );
-};
-
-// ─── 7. WOW STANDOUT (Appeal to "Not being average") ──────────────────────────
-const WowStandout = ({ onNext }: { onNext: () => void }) => (
-    <SimplicityScreen
-        headline={`Destaca entre\nla multitud.`}
-        subheadline={`El contenido promedio es invisible.\nCrea videos imposibles de ignorar.`}
-        interactionType="double_tap"
-        onNext={onNext}
-        visual={
-            <View style={styles.simplicityVisualBox}>
-                <Video
-                    source={{ uri: 'https://cdn.pixabay.com/video/2023/09/24/181956-867808709_tiny.mp4' }}
-                    style={styles.simplicityImage}
-                    resizeMode={ResizeMode.COVER}
-                    shouldPlay isLooping isMuted
-                />
-                <LinearGradient colors={['transparent', '#000']} style={StyleSheet.absoluteFill} />
-            </View>
-        }
-    />
-);
-
-// ─── 8. FOMO PAIN (Appeal to Pain/Loss) ───────────────────────────────────────
-const FomoPain = ({ onNext }: { onNext: () => void }) => (
-    <SimplicityScreen
-        headline={`No te quedes\natrás.`}
-        subheadline={`La IA está redefiniendo el juego.\nO la dominas, o compites en desventaja.`}
-        interactionType="double_tap"
-        onNext={onNext}
-        visual={
-            <View style={styles.simplicityVisualBox}>
-                <Video
-                    source={{ uri: 'https://cdn.pixabay.com/video/2023/11/19/189704-886227076_tiny.mp4' }}
-                    style={styles.simplicityImage}
-                    resizeMode={ResizeMode.COVER}
-                    shouldPlay isLooping isMuted
-                />
-                <LinearGradient colors={['transparent', '#000']} style={StyleSheet.absoluteFill} />
-            </View>
-        }
-    />
-);
-
-
-// ─── 11. DIFFERENTIATION ───────────────────────────────────────────────────────
-const Differentiation = ({ onNext }: { onNext: () => void }) => (
-    <SimplicityScreen
-        headline="Si parece falso, no funciona."
-        subheadline={`Movimiento natural. Control preciso.\nSin errores absurdos.`}
-        reinforcement=""
-        onNext={onNext}
-        visual={
-            <View style={styles.diffContainer}>
-                {/* Bad Example */}
-                <View style={styles.diffBad}>
-                    <Text style={styles.diffLabelRed}>OTROS</Text>
-                    <Image
-                        source={{ uri: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=80&w=400&blur=10' }} // Intentionally blurry/weird
-                        style={styles.diffImg}
-                    />
-                    <View style={styles.diffX}><Text style={{ color: '#FFF' }}>✕</Text></View>
-                </View>
-                {/* Good Example */}
-                <View style={styles.diffGood}>
-                    <Text style={styles.diffLabelGreen}>MOTION CONTROL</Text>
-                    <Image
-                        source={{ uri: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=400' }}
-                        style={styles.diffImg}
-                    />
-                    <View style={styles.diffCheck}><Check color="#000" size={16} /></View>
-                </View>
-            </View>
-        }
-    />
-);
-
-// ─── SCREEN: APP DEMO HOME ─────────────────────────────────────────────────────
-const AppDemoHome = ({ onNext }: { onNext: () => void }) => (
-    <View style={styles.simplicityContainer}>
-        {/* Visual Section: Phone Mockup (Expands to push content down) */}
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', marginBottom: 20 }}>
-            <PhoneMockup>
-                <Video
-                    source={{ uri: 'https://cdn.pixabay.com/video/2023/10/22/186115-877653483_tiny.mp4' }}
-                    style={{ width: '100%', height: '100%' }}
-                    resizeMode={ResizeMode.COVER}
-                    shouldPlay
-                    isLooping
-                    isMuted
-                />
-            </PhoneMockup>
-        </View>
-
-        {/* Text Content (Anchored at bottom) */}
-        <View style={styles.simplicityContent}>
-            <Text style={styles.simplicityHead}>{`Control total\nde movimiento`}</Text>
-
-            {/* Rating / Tech Badge for consistency */}
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={{ color: '#888', fontSize: 13, fontWeight: '500', marginRight: 8 }}>Kling AI Technology</Text>
-                <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '700', marginRight: 4 }}>4.9/5</Text>
-                <Text style={{ color: '#D4FF00', fontSize: 13, letterSpacing: 2 }}>★★★★★</Text>
-            </View>
-
-            <TouchableOpacity style={styles.simplicityBtn} onPress={onNext} activeOpacity={0.8}>
-                <Text style={styles.simplicityBtnText}>Continuar</Text>
-            </TouchableOpacity>
-        </View>
-    </View>
-);
-
-// ─── SCREEN: APP DEMO CREATE ───────────────────────────────────────────────────
-const AppDemoCreate = ({ onNext }: { onNext: () => void }) => (
-    <View style={styles.simplicityContainer}>
-        {/* Visual Section: Phone Mockup (Expands to push content down) */}
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', marginBottom: 20 }}>
-            <PhoneMockup>
-                <Video
-                    source={{ uri: 'https://cdn.pixabay.com/video/2023/09/24/181956-867808709_tiny.mp4' }}
-                    style={{ width: '100%', height: '100%' }}
-                    resizeMode={ResizeMode.COVER}
-                    shouldPlay
-                    isLooping
-                    isMuted
-                />
-            </PhoneMockup>
-        </View>
-
-        {/* Text Content (Anchored at bottom) */}
-        <View style={styles.simplicityContent}>
-            <Text style={styles.simplicityHead}>{`Crea imágenes\ndesde cero`}</Text>
-
-            {/* Rating / Tech Badge for consistency */}
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={{ color: '#888', fontSize: 13, fontWeight: '500', marginRight: 8 }}>Kling AI Technology</Text>
-                <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '700', marginRight: 4 }}>4.9/5</Text>
-                <Text style={{ color: '#D4FF00', fontSize: 13, letterSpacing: 2 }}>★★★★★</Text>
-            </View>
-
-            <TouchableOpacity style={styles.simplicityBtn} onPress={onNext} activeOpacity={0.8}>
-                <Text style={styles.simplicityBtnText}>Continuar</Text>
-            </TouchableOpacity>
-        </View>
-    </View>
-);
-
 // ─── SCREEN: WOW CLOSE (big video + text, like screen 1 but bigger video) ──────
 const WowClose = ({ onNext, onLogin }: { onNext: () => void, onLogin: () => void }) => (
     <View style={styles.heroScreen}>
@@ -947,43 +515,6 @@ const WowClose = ({ onNext, onLogin }: { onNext: () => void, onLogin: () => void
     </View>
 );
 
-// ─── NEW STEP: APP REVIEW ─────────────────────────────────────────────────────
-const AppReview = ({ onNext }: { onNext: () => void }) => {
-    const [rating, setRating] = useState(0);
-
-    return (
-        <View style={styles.simplicityContainer}>
-            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 24 }}>
-                <View style={{ alignItems: 'center', gap: 8 }}>
-                    <Text style={[styles.simplicityHead, { textAlign: 'center' }]}>Ayúdanos a crecer 🚀</Text>
-                    <Text style={[styles.simplicitySub, { textAlign: 'center', maxWidth: 320 }]}>
-                        Somos un proyecto joven y tu valoración en la App Store es vital para nosotros.{'\n'}
-                        ¡Gracias por formar parte de esta historia!
-                    </Text>
-                </View>
-
-                {/* Stars */}
-                <View style={{ flexDirection: 'row', gap: 12 }}>
-                    {[1, 2, 3, 4, 5].map((star) => (
-                        <TouchableOpacity key={star} onPress={() => setRating(star)} activeOpacity={0.7}>
-                            <Text style={{ fontSize: 42, color: star <= rating ? '#D4FF00' : '#333' }}>★</Text>
-                        </TouchableOpacity>
-                    ))}
-                </View>
-            </View>
-
-            <TouchableOpacity
-                style={[styles.simplicityBtn, !rating && { opacity: 0.5 }]}
-                onPress={() => rating > 0 && onNext()}
-                disabled={!rating}
-                activeOpacity={0.8}
-            >
-                <Text style={styles.simplicityBtnText}>Continuar</Text>
-            </TouchableOpacity>
-        </View>
-    );
-};
-
 // ─── MAIN SCREEN ──────────────────────────────────────────────────────────────
 export default function OnboardingScreen() {
     const router = useRouter();
@@ -1011,27 +542,11 @@ export default function OnboardingScreen() {
 
     const renderContent = () => {
         switch (currentStep.type) {
+            case 'legal_acceptance': return <LegalAcceptance onNext={() => nextStep()} />;
             case 'question_binary': return <QuestionBinary onNext={(val) => nextStep(val)} />;
-            case 'video_hero': return <VideoHero onNext={() => nextStep()} onLogin={completeOnboarding} />;
-            case 'comparison': return <RealismComparison onNext={() => nextStep()} />;
-            case 'impact_stat': return <MarketStats onNext={() => nextStep()} />;
             case 'selection_multi': return <UserIntent onNext={(val) => nextStep(val)} />;
             case 'selection_single': return <CurrentUsage onNext={(val) => nextStep(val)} />;
             case 'name_input': return <NameInput onNext={(val) => nextStep(val)} />;
-
-            // New Selection Flow
-            case 'explain_influencer': return <ExplainInfluencer onNext={() => nextStep()} />;
-            case 'explain_freedom': return <ExplainFreedom onNext={() => nextStep()} />;
-            case 'choose_path': return <ChoosePath onNext={(val) => nextStep(val)} />;
-
-            // 5 New Simplicity Screens
-            case 'wow_standout': return <WowStandout onNext={() => nextStep()} />;
-            case 'fomo_pain': return <FomoPain onNext={() => nextStep()} />;
-            // App Review
-            case 'app_review': return <AppReview onNext={() => nextStep()} />;
-            // Functionality & Close
-            case 'app_demo_home': return <AppDemoHome onNext={() => nextStep()} />;
-            case 'app_demo_create': return <AppDemoCreate onNext={() => nextStep()} />;
             case 'wow_close': return <WowClose onNext={() => nextStep()} onLogin={completeOnboarding} />;
             case 'paywall': return <PricingScreen isOnboarding={true} onComplete={completeOnboarding} />;
             default: return null;
@@ -1929,68 +1444,165 @@ const styles = StyleSheet.create({
         fontSize: 16,
         color: '#FFF',
     },
-    // Diff
-    diffContainer: {
+    // ---- Wow Close Screen Styles ----
+    wowCloseVideoContainer: {
+        width: '100%',
+        height: 200,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#000',
+        marginBottom: 24,
+    },
+    wowCloseVideo: {
+        width: '100%',
+        height: '100%',
+    },
+    wowCloseTitle: {
+        fontSize: 28,
+        fontWeight: '800',
+        color: '#FFF',
+        textAlign: 'center',
+        marginBottom: 12,
+    },
+    wowCloseSubtitle: {
+        fontSize: 15,
+        color: '#888',
+        textAlign: 'center',
+        lineHeight: 22,
+        marginBottom: 32,
+    },
+    wowCloseBtn: {
+        backgroundColor: '#D4FF00',
+        borderRadius: 14,
+        paddingVertical: 17,
+        alignItems: 'center',
+        width: '100%',
+    },
+    wowCloseBtnText: {
+        color: '#000',
+        fontSize: 17,
+        fontWeight: '800',
+    },
+    // Legal Acceptance
+    legalContainer: {
+        flex: 1,
+        backgroundColor: '#000',
+        paddingHorizontal: 28,
+        paddingTop: 60,
+        paddingBottom: 40,
+        justifyContent: 'space-between',
+    },
+    legalHeader: {
+        alignItems: 'center',
+        marginBottom: 32,
+    },
+    legalAppName: {
+        color: '#D4FF00',
+        fontSize: 13,
+        fontWeight: '800',
+        letterSpacing: 3,
+        marginBottom: 12,
+    },
+    legalTitle: {
+        color: '#FFF',
+        fontSize: 28,
+        fontWeight: '800',
+        textAlign: 'center',
+        marginBottom: 10,
+    },
+    legalSubtitle: {
+        color: '#888',
+        fontSize: 15,
+        textAlign: 'center',
+        lineHeight: 22,
+    },
+    legalLinksSection: {
+        marginBottom: 24,
+    },
+    legalLinksHint: {
+        color: '#666',
+        fontSize: 13,
+        marginBottom: 10,
+        marginLeft: 4,
+    },
+    legalLinksBox: {
+        backgroundColor: '#141414',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#222',
+        overflow: 'hidden',
+        marginBottom: 28,
+    },
+    legalLinkRow: {
         flexDirection: 'row',
-        gap: 15,
-        marginTop: 40,
-        height: 220,
-    },
-    diffBad: {
-        flex: 1,
-        backgroundColor: '#1A1A1A',
-        borderRadius: 12,
-        padding: 4,
         alignItems: 'center',
-        opacity: 0.6,
+        padding: 16,
+        gap: 12,
     },
-    diffGood: {
+    legalLinkIcon: {
+        fontSize: 22,
+    },
+    legalLinkTextBox: {
         flex: 1,
+    },
+    legalLinkTitle: {
+        color: '#FFF',
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    legalLinkUrl: {
+        color: '#555',
+        fontSize: 12,
+        marginTop: 2,
+    },
+    legalLinkArrow: {
+        color: '#555',
+        fontSize: 20,
+    },
+    legalDivider: {
+        height: 1,
         backgroundColor: '#222',
-        borderRadius: 12,
-        padding: 4,
-        alignItems: 'center',
+        marginHorizontal: 16,
+    },
+    legalCheckRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 14,
+        marginBottom: 28,
+    },
+    legalCheckbox: {
+        width: 24,
+        height: 24,
+        borderRadius: 6,
         borderWidth: 2,
+        borderColor: '#444',
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginTop: 1,
+        flexShrink: 0,
+    },
+    legalCheckboxChecked: {
+        backgroundColor: '#D4FF00',
         borderColor: '#D4FF00',
     },
-    diffImg: {
-        width: '100%',
-        height: 140,
-        borderRadius: 8,
-        marginTop: 8,
+    legalCheckLabel: {
+        flex: 1,
+        color: '#CCC',
+        fontSize: 14,
+        lineHeight: 20,
     },
-    diffLabelRed: {
-        color: '#FF3B30',
-        fontSize: 12,
-        fontWeight: '700',
-        marginTop: 8,
-    },
-    diffLabelGreen: {
-        color: '#D4FF00',
-        fontSize: 12,
-        fontWeight: '700',
-        marginTop: 8,
-    },
-    diffX: {
-        position: 'absolute',
-        bottom: 10,
-        right: 10,
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        backgroundColor: 'rgba(255,59,48,0.8)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    diffCheck: {
-        position: 'absolute',
-        bottom: 10,
-        right: 10,
-        width: 24,
-        height: 24,
-        borderRadius: 12,
+    legalCtaBtn: {
         backgroundColor: '#D4FF00',
-        justifyContent: 'center',
+        borderRadius: 14,
+        paddingVertical: 17,
         alignItems: 'center',
+    },
+    legalCtaBtnDisabled: {
+        opacity: 0.35,
+    },
+    legalCtaBtnText: {
+        color: '#000',
+        fontSize: 17,
+        fontWeight: '800',
     },
 });
