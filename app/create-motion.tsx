@@ -5,10 +5,15 @@ import { ArrowLeft, Plus, ChevronRight, CheckCircle, CloudUpload, UploadCloud } 
 import { useStore } from '../lib/store';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { showDailyReminderIfNeeded } from '../lib/legal';
+import { chargeCentsMotion } from '../lib/monetization';
+import { formatAppBalanceFromUsdCents, useAppCurrencyDisplay } from '../lib/appCurrencyDisplay';
+import { newGenerationRunId } from '../lib/generationRunId';
 
 export default function CreateMotionScreen() {
     const router = useRouter();
     const { influencers, selectedInfluencerId, selectInfluencer, checkCredits, user } = useStore();
+    const currencyDisplay = useAppCurrencyDisplay();
     const [step, setStep] = useState(1);
     const [refImage, setRefImage] = useState<string | null>(null);
     const [video, setVideo] = useState<string | null>(null);
@@ -25,19 +30,37 @@ export default function CreateMotionScreen() {
     const activeInfluencer = influencers.find(i => i.id === selectedInfluencerId) || influencers[0];
 
     const pickVideo = async () => {
-        let result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['videos'],
-            allowsEditing: false, // This allows simple trimming/cropping by OS
-            quality: 1,
-        });
+        try {
+            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (status !== 'granted') {
+                showNotification("⚠️ Necesitamos acceso a tu galería para seleccionar un video");
+                return;
+            }
 
-        if (!result.canceled) {
+            let result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['videos'],
+                allowsEditing: false,
+                videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+                videoMaxDuration: 30,
+            });
+
+            if (result.canceled) return;
+
             const asset = result.assets[0];
+            if (!asset?.uri) {
+                showNotification("⚠️ No se pudo cargar el video, prueba con otro");
+                return;
+            }
 
-            // Limit check: 30 seconds (30000 ms)
-            // Some pickers/OS returns seconds, some ms. MS is standard in Expo.
             const durationMs = asset.duration || 0;
-            const isTooLong = durationMs > 30000 || (durationMs > 30 && durationMs < 1000); // Catch seconds case just in case
+            const durationSec = durationMs > 1000 ? durationMs / 1000 : durationMs;
+            const isTooShort = durationSec > 0 && durationSec < 3;
+            const isTooLong = durationMs > 30000 || (durationMs > 30 && durationMs < 1000);
+
+            if (isTooShort) {
+                showNotification("⚠️ El video debe durar mínimo 3 segundos");
+                return;
+            }
 
             if (isTooLong) {
                 showNotification("⚠️ El video debe durar máximo 30 segundos");
@@ -48,21 +71,24 @@ export default function CreateMotionScreen() {
             if (asset.duration) {
                 const seconds = Math.ceil(asset.duration / 1000);
                 setDuration(seconds);
-                setCost(calculateCost(seconds));
+                setCost(chargeCentsMotion(seconds));
             } else {
-                // Fallback if duration is missing (rare), assume 10s default cost
                 setDuration(10);
-                setCost(35);
+                setCost(chargeCentsMotion(10));
             }
+        } catch (err: any) {
+            const msg = String(err?.message || err || '');
+            if (msg.includes('PHPhotosErrorDomain') || msg.includes('3164') || msg.toLowerCase().includes('icloud')) {
+                Alert.alert(
+                    "Video no disponible",
+                    "Este video está guardado en iCloud y no se ha descargado al dispositivo. Ábrelo primero en la app Fotos para descargarlo, o conéctate a Wi-Fi e inténtalo de nuevo.",
+                    [{ text: "OK" }]
+                );
+            } else {
+                Alert.alert("Error", "No se pudo cargar el video. Inténtalo de nuevo o prueba con otro.");
+            }
+            console.warn('[pickVideo] error:', err);
         }
-    };
-
-    const calculateCost = (seconds: number) => {
-        if (seconds <= 3) return 11;
-        if (seconds <= 6) return 21;
-        if (seconds <= 10) return 35;
-        if (seconds <= 15) return 53;
-        return 105; // Up to 30s
     };
 
     const createGeneration = useStore((state) => state.createGeneration);
@@ -70,25 +96,28 @@ export default function CreateMotionScreen() {
     // ... (existing code for step/image/video state)
 
     const handleCreate = async () => {
+        await showDailyReminderIfNeeded();
         if (!video || !activeInfluencer) return;
 
         if (!checkCredits(cost)) {
-            Alert.alert("Créditos insuficientes", `Necesitas ${cost} créditos para este video. Tienes ${user?.credits || 0}.`, [
+            Alert.alert("Saldo insuficiente", `Necesitas ${formatAppBalanceFromUsdCents(cost, currencyDisplay)} para este vídeo. Tu saldo: ${formatAppBalanceFromUsdCents(user?.credits, currencyDisplay)}.`, [
                 { text: "Cancelar", style: "cancel" },
-                { text: "Conseguir Créditos", onPress: () => router.push('/pricing') }
+                { text: "Añadir saldo", onPress: () => router.push('/plan-balance') }
             ]);
             return;
         }
 
-        // Navigate to Unified Generating Screen
         router.replace({
             pathname: '/generating',
             params: {
                 type: 'motion',
+                runId: newGenerationRunId(),
                 data: JSON.stringify({
                     influencerId: activeInfluencer.id,
                     videoUri: video,
-                    cost: cost
+                    prompt: `Recreate the exact motion and movement of the reference video while maintaining the visual style, character appearance, and details of the source image. Replicate every movement perfectly. The video duration must be exactly ${duration} seconds to match the reference video.`,
+                    cost,
+                    durationSeconds: duration,
                 })
             }
         });
@@ -159,13 +188,15 @@ export default function CreateMotionScreen() {
                         <TouchableOpacity style={styles.uploadCard} onPress={pickVideo}>
                             {video ? (
                                 <View style={styles.center}>
-                                    <CheckCircle size={48} color="#32D74B" />
-                                    <Text style={styles.uploadText}>Video Selected</Text>
+                                    <CheckCircle size={48} color="#D4FF00" />
+                                    <Text style={[styles.uploadText, { color: '#FFF' }]}>Video seleccionado</Text>
                                 </View>
                             ) : (
                                 <View style={styles.center}>
-                                    <UploadCloud size={48} color="#000000" />
-                                    <Text style={styles.uploadText}>Presiona para subir video</Text>
+                                    <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+                                        <UploadCloud size={32} color="#FFF" />
+                                    </View>
+                                    <Text style={[styles.uploadText, { color: '#FFF' }]}>Toca para subir video</Text>
                                 </View>
                             )}
                         </TouchableOpacity>
@@ -179,12 +210,15 @@ export default function CreateMotionScreen() {
                             disabled={!video || loading || !checkCredits(cost)}
                         >
                             <Text style={styles.continueText}>
-                                {loading ? 'Generando...' : `Crear Motion (${cost} créditos)`}
+                                {loading ? 'Generando...' : `Crear Motion (${formatAppBalanceFromUsdCents(cost, currencyDisplay)})`}
                             </Text>
                         </TouchableOpacity>
                         {(cost > (user?.credits || 0)) && (
-                            <Text style={styles.warningText}>No tienes suficientes créditos</Text>
+                            <Text style={styles.warningText}>Saldo insuficiente</Text>
                         )}
+                        <Text style={styles.accuracyLegal}>
+                            La IA puede generar resultados inexactos o inesperados. Use con discreción.
+                        </Text>
                     </View>
                 )}
 
@@ -380,5 +414,12 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontWeight: '700',
         fontSize: 16,
+    },
+    accuracyLegal: {
+        color: '#8E8E93',
+        fontSize: 11,
+        marginTop: 16,
+        textAlign: 'center',
+        paddingHorizontal: 20,
     }
 });

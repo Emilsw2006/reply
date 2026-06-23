@@ -1,0 +1,27 @@
+{
+  "project_info": {
+    "project_number": "900531043025",
+    "project_id": "replyapp-29a0b",
+    "storage_bucket": "replyapp-29a0b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:900531043025:android:82ab11a23b3d2dc01ae3f0",
+        "android_client_info": {
+          "package_name": "com.manu.reply"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyC7I-WtraiAAHuMTiiTocA6rdBiss4xgwM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ]
+}

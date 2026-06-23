@@ -7,15 +7,16 @@ drop table if exists public.influencers cascade;
 drop table if exists public.error_logs cascade;
 drop table if exists public.profiles cascade;
 
--- 2. PROFILES (Linked to Auth)
+-- 2. PROFILES (Linked to Auth) - Solo se crean al completar onboarding
 create table public.profiles (
   id uuid references auth.users not null primary key,
   email text,
   full_name text,
   avatar_url text,
   goal text,
-  style text,
-  level text,
+  sector text,
+  business text,
+  source text,
   credits bigint default 10,
   tier text default 'free',
   created_at timestamptz default now()
@@ -100,19 +101,8 @@ create policy "Give users access to own folder insert" on storage.objects for in
 create policy "Give users access to own folder update" on storage.objects for update using (bucket_id = 'media' and auth.role() = 'authenticated');
 create policy "Give users access to own folder delete" on storage.objects for delete using (bucket_id = 'media' and auth.role() = 'authenticated');
 
--- 8. FUNCTION: Handle New User
-create or replace function public.handle_new_user() 
-returns trigger as $$
-begin
-  insert into public.profiles (id, email, full_name)
-  values (new.id, new.email, new.raw_user_meta_data->>'full_name');
-  return new;
-end;
-$$ language plpgsql security definer;
-
-create or replace trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute procedure public.handle_new_user();
+-- 8. NO TRIGGER: profiles se crean solo al completar onboarding (no al registrar)
+-- Ver migración 20260309_profiles_onboarding_only.sql
 
 -- 9. ERROR LOGS
 create table public.error_logs (
@@ -127,7 +117,25 @@ create table public.error_logs (
 alter table public.error_logs enable row level security;
 create policy "Users can insert own errors" on public.error_logs for insert with check (auth.uid() = user_id);
 
--- 10. RPC: Deduct Credits
+-- 10. RPC: Add Credits (RevenueCat webhook - suscripciones)
+create or replace function public.add_credits(user_uuid uuid, amount int)
+returns void as $$
+begin
+  insert into public.profiles (id, email, full_name, credits, tier)
+  select u.id, u.email, coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''),
+         amount, 'premium'
+  from auth.users u where u.id = user_uuid
+  on conflict (id) do update set
+    credits = coalesce(public.profiles.credits, 0) + amount,
+    tier = 'premium';
+end;
+$$ language plpgsql security definer;
+
+grant execute on function public.add_credits(uuid, int) to authenticated;
+grant execute on function public.add_credits(uuid, int) to anon;
+grant execute on function public.add_credits(uuid, int) to service_role;
+
+-- 11. RPC: Deduct Credits
 create or replace function public.deduct_credits(user_uuid uuid, amount int)
 returns boolean as $$
 declare

@@ -19,7 +19,7 @@ export default function CreateInfluencerScreen() {
             mediaTypes: ['images'],
             allowsEditing: false,
             aspect: [1, 1],
-            quality: 1,
+            quality: 0.6,
         });
 
         if (!result.canceled) {
@@ -59,12 +59,17 @@ export default function CreateInfluencerScreen() {
                 <View style={styles.card}>
                     <Text style={styles.label}>1. Base Photo</Text>
                     <TouchableOpacity onPress={pickImage} style={styles.imagePicker}>
+                        <Image
+                            source={require('../assets/images/premium_influencer.png')}
+                            style={[StyleSheet.absoluteFill, { opacity: 0.25 }]}
+                            resizeMode="cover"
+                        />
                         {image ? (
                             <Image source={{ uri: image }} style={styles.uploadedImage} />
                         ) : (
                             <View style={styles.placeholderContainer}>
-                                <Camera size={32} color="#8E8E93" />
-                                <Text style={styles.placeholderText}>Tap to Upload</Text>
+                                <Camera size={32} color="#000" />
+                                <Text style={[styles.placeholderText, { color: '#000' }]}>Toca para añadir foto</Text>
                             </View>
                         )}
                     </TouchableOpacity>

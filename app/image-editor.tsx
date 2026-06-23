@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Image, StyleSheet, ScrollView, Dimensions, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Check, Image as ImageIcon, RefreshCw, X, ArrowRight, Zap } from 'lucide-react-native';
+import { ArrowLeft, Check, Image as ImageIcon, RefreshCw, X, ArrowRight, Zap, Sparkles } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useStore } from '../lib/store';
+import { newGenerationRunId } from '../lib/generationRunId';
+import { chargeCentsImage } from '../lib/monetization';
+import { useAppCurrencyDisplay, formatAppUnitPrice } from '../lib/appCurrencyDisplay';
 
 const { width } = Dimensions.get('window');
 
 export default function ImageEditorScreen() {
     const router = useRouter();
     const { influencers } = useStore();
+    const currencyDisplay = useAppCurrencyDisplay();
 
     // State
     const [step, setStep] = useState<1 | 2>(1);
@@ -27,7 +31,7 @@ export default function ImageEditorScreen() {
         let result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ImagePicker.MediaTypeOptions.Images,
             allowsEditing: false,
-            quality: 1,
+            quality: 0.6,
         });
 
         if (!result.canceled) {
@@ -36,10 +40,6 @@ export default function ImageEditorScreen() {
     };
 
     const handleNext = () => {
-        if (!selectedInfluencerId && !uploadedImage) {
-            Alert.alert("Selection Required", "Please select an Influencer or upload a Reference Image (or both).");
-            return;
-        }
         setStep(2);
     };
 
@@ -49,11 +49,6 @@ export default function ImageEditorScreen() {
             return;
         }
 
-        const targetImage = uploadedImage || selectedInfluencer?.image;
-        if (!targetImage) {
-            Alert.alert("Error", "No image selected to edit.");
-            return;
-        }
 
         // Navigate to Unified Generating Screen
         console.log("Navigating to generating screen...");
@@ -62,10 +57,13 @@ export default function ImageEditorScreen() {
                 pathname: '/generating',
                 params: {
                     type: 'edit',
+                    runId: newGenerationRunId(),
                     data: JSON.stringify({
                         influencerId: selectedInfluencerId,
-                        imageUri: targetImage,
-                        prompt: prompt
+                        imageUri: uploadedImage || selectedInfluencer?.image || '',
+                        referenceImageUri: (uploadedImage && selectedInfluencer) ? selectedInfluencer.image : null,
+                        prompt: prompt,
+                        cost: chargeCentsImage(currencyDisplay)
                     })
                 }
             });
@@ -99,6 +97,24 @@ export default function ImageEditorScreen() {
                 {/* STEP 1: INPUTS */}
                 {step === 1 && (
                     <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content}>
+
+                        {/* Hero Card */}
+                        <View style={styles.heroCard}>
+                            <Image
+                                source={require('../assets/images/seedance_marketing_v2.png')}
+                                style={StyleSheet.absoluteFill}
+                                resizeMode="cover"
+                            />
+                            <View style={styles.heroCardOverlay} />
+                            <View style={styles.heroCardContent}>
+                                <View style={styles.heroCardBadge}>
+                                    <Sparkles size={12} color="#CDFF00" />
+                                    <Text style={styles.heroCardBadgeText}>GPT Image</Text>
+                                </View>
+                                <Text style={styles.heroCardTitle}>Crea imágenes{'\n'}con IA</Text>
+                                <Text style={styles.heroCardSubtitle}>Genera imágenes de alta calidad con tu personaje.</Text>
+                            </View>
+                        </View>
 
                         {/* 1. Select Influencer */}
                         <Text style={styles.sectionTitle}>1. Select Character (Optional)</Text>
@@ -196,9 +212,8 @@ export default function ImageEditorScreen() {
                 <View style={styles.footer}>
                     {step === 1 ? (
                         <TouchableOpacity
-                            style={[styles.mainBtn, (!selectedInfluencerId && !uploadedImage) && styles.disabled]}
+                            style={styles.mainBtn}
                             onPress={handleNext}
-                            disabled={!selectedInfluencerId && !uploadedImage}
                         >
                             <Text style={styles.btnText}>Next Step</Text>
                             <ArrowRight size={20} color="white" />
@@ -209,7 +224,9 @@ export default function ImageEditorScreen() {
                             onPress={handleGenerate}
                             disabled={!prompt || loading}
                         >
-                            <Text style={styles.btnText}>{loading ? 'Generating...' : 'Generate'}</Text>
+                            <Text style={styles.btnText}>
+                                {loading ? 'Generating...' : `Generate (${formatAppUnitPrice('image', currencyDisplay)})`}
+                            </Text>
                             <Zap size={20} color="white" />
                         </TouchableOpacity>
                     )}
@@ -412,5 +429,53 @@ const styles = StyleSheet.create({
     emptyText: {
         color: '#8E8E93',
         paddingLeft: 4,
-    }
+    },
+
+    // Hero Card
+    heroCard: {
+        height: 180,
+        backgroundColor: '#1C1C1E',
+        borderRadius: 24,
+        overflow: 'hidden',
+        position: 'relative',
+        marginBottom: 28,
+    },
+    heroCardOverlay: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.35)',
+    },
+    heroCardContent: {
+        ...StyleSheet.absoluteFillObject,
+        padding: 20,
+        justifyContent: 'flex-end',
+    },
+    heroCardBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 12,
+        gap: 5,
+        marginBottom: 10,
+    },
+    heroCardBadgeText: {
+        color: '#CDFF00',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    heroCardTitle: {
+        color: '#FFFFFF',
+        fontSize: 22,
+        fontWeight: '800',
+        lineHeight: 28,
+        marginBottom: 4,
+    },
+    heroCardSubtitle: {
+        color: 'rgba(255,255,255,0.7)',
+        fontSize: 13,
+        fontWeight: '500',
+    },
 });
+

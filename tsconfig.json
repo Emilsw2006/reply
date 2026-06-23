@@ -7,5 +7,9 @@
         "./*"
       ]
     }
-  }
+  },
+  "exclude": [
+    "_web_backup",
+    "supabase/functions"
+  ]
 }

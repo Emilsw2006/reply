@@ -1,0 +1,85 @@
+{
+  "identifier": "ReplyPremium",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {},
+  "subscriptionGroups": [
+    {
+      "id": "ReplyPremium",
+      "localizations": [
+        {
+          "displayName": "Reply App Premium",
+          "locale": "es_ES"
+        }
+      ],
+      "name": "Reply Premium",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "5.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "mensual001",
+          "introductoryOffer": {
+            "internalID": "intro_free_3d",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P3D"
+          },
+          "promotionalOffers": [
+            {
+              "displayPrice": "3.99",
+              "internalID": "976465",
+              "numberOfPeriods": 1,
+              "paymentMode": "payAsYouGo",
+              "subscriptionPeriod": "P1M"
+            }
+          ],
+          "localizations": [
+            {
+              "description": "600 cr\u00e9ditos al mes para generar v\u00eddeos con IA",
+              "displayName": "Mensual",
+              "locale": "es_ES"
+            }
+          ],
+          "productID": "Reply_Mensual",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Reply Mensual",
+          "subscriptionGroupID": "ReplyPremium",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "39.99",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "anual001",
+          "introductoryOffer": {
+            "internalID": "intro_free_3d_anual",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P3D"
+          },
+          "localizations": [
+            {
+              "description": "Acceso completo todo el a\u00f1o",
+              "displayName": "Anual",
+              "locale": "es_ES"
+            }
+          ],
+          "productID": "reply_anual",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Reply Anual",
+          "subscriptionGroupID": "ReplyPremium",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 2,
+    "minor": 0
+  }
+}

@@ -3,6 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { Session } from '@supabase/supabase-js';
+import { chargeCentsImage } from './monetization';
+import type { AppCurrencyDisplay } from './currencyDisplayTypes';
+import { ensureRevenueCatConfigured } from './revenueCat';
 
 export interface Influencer {
     id: string;
@@ -23,6 +26,7 @@ export interface Generation {
     influencer_id: string;
     prompt?: string;
     original_video_url?: string;
+    credits_spent?: number;
 }
 
 interface UserProfile {
@@ -31,8 +35,10 @@ interface UserProfile {
     full_name?: string;
     avatar_url?: string;
     credits?: number;
-    tier?: 'free' | 'starter' | 'pro';
+    tier?: 'free' | 'starter' | 'pro' | 'premium';
     subscription_period?: 'monthly' | 'yearly';
+    /** Origen de la subscripció: 'apple' (App Store / RevenueCat), 'web' (Stripe a replyapp.es), null = no subscrit. */
+    subscription_source?: 'apple' | 'web' | string | null;
 }
 
 interface State {
@@ -43,17 +49,25 @@ interface State {
     selectedInfluencerId: string | null;
     hasSeenOnboarding: boolean;
     hasAcceptedLegal: boolean;
+    onboardingStepIndex: number;
+    pendingOnboardingReturn: boolean;
+    /** UI: España / Europa → euros (0,85); resto → USD. */
+    currencyDisplay: AppCurrencyDisplay;
+    setCurrencyDisplay: (mode: AppCurrencyDisplay) => void;
 
     setSession: (session: Session | null) => void;
     setUser: (user: UserProfile | null) => void;
     setHasSeenOnboarding: (seen: boolean) => void;
     setHasAcceptedLegal: (accepted: boolean) => void;
+    setOnboardingStepIndex: (index: number) => void;
+    setPendingOnboardingReturn: (val: boolean) => void;
     checkSession: (providedSession?: Session | null) => Promise<void>;
+    saveProfileFromOnboarding: (quizData: { name?: string; sector?: string; business?: string; goal?: string; source?: string }) => Promise<void>;
 
     // Influencer Actions
     fetchInfluencers: () => Promise<void>;
     createInfluencer: (name: string, imageUri: string | null, prompt?: string) => Promise<void>;
-    createGeneration: (type: 'motion' | 'multishot' | 'edit', influencerId: string | null, mediaUri: string, prompt?: string, originalVideoUri?: string) => Promise<void>;
+    createGeneration: (type: 'motion' | 'multishot' | 'edit', influencerId: string | null, mediaUri: string, prompt?: string, originalVideoUri?: string, thumbnailUri?: string, costCents?: number) => Promise<void>;
     fetchGenerations: () => Promise<void>; // For History
 
     selectInfluencer: (id: string) => void;
@@ -69,100 +83,121 @@ interface State {
     // Error Logging
     logError: (message: string, context: string, details?: any) => Promise<void>;
     fetchUser: () => Promise<void>;
+    startRealtimeSync: (userId: string) => () => void;
 }
 
 // Helper to upload file to Supabase Storage
 // Helper to upload file to Supabase Storage
 import * as FileSystem from 'expo-file-system/legacy';
-// import { decode } from 'base64-arraybuffer'; // Removed unused import to fix lint
 
 export const uploadFile = async (uri: string, path: string) => {
     try {
         let localUri = uri;
-
-        // 1. Handle base64 data URIs directly (returned by Gemini)
-        if (uri.startsWith('data:')) {
-            const mimeType = uri.split(';')[0].split(':')[1] || 'image/png';
-            const base64 = uri.split(',')[1];
-
-            // Manual decode to array buffer, much safer for RN than fetch() on large data URIs
-            const binaryString = atob(base64);
-            const len = binaryString.length;
-            const bytes = new Uint8Array(len);
-            for (let i = 0; i < len; i++) {
-                bytes[i] = binaryString.charCodeAt(i);
-            }
-
-            console.log(`Uploading base64 ArrayBuffer to Supabase (type: ${mimeType})...`);
-            const { data, error } = await supabase.storage.from('media').upload(path, bytes.buffer, {
-                contentType: mimeType,
-                upsert: true
-            });
-            if (error) {
-                console.error('Supabase Upload Error (base64):', error);
-                throw error;
-            }
-
-            const { data: { publicUrl } } = supabase.storage.from('media').getPublicUrl(path);
-            return publicUrl;
-        }
-
-        // 2. If remote URI (Wavespeed/HTTP), download it first for native handling
-        if (uri.startsWith('http://') || uri.startsWith('https://')) {
-            const filename = uri.split('/').pop()?.split('?')[0] || `temp_${Date.now()}.mp4`;
-            const fileUri = `${FileSystem.cacheDirectory}${filename}`;
-            console.log(`Downloading remote file before upload to ${fileUri}...`);
-            const downloadResult = await FileSystem.downloadAsync(uri, fileUri);
-            if (downloadResult.status !== 200) {
-                throw new Error(`Failed to download remote file: ${downloadResult.status}`);
-            }
-            localUri = downloadResult.uri;
-        }
-
-        // Infer content type for file paths
-        let extension = localUri.split('.').pop()?.toLowerCase() || 'jpg';
-        // Handle query params in uri just in case
-        extension = extension.split('?')[0];
-
         let contentType = 'image/jpeg';
-        if (extension === 'mp4') contentType = 'video/mp4';
-        else if (extension === 'mov') contentType = 'video/quicktime'; // Use correct MIME type for QuickTime containers
-        else if (extension === 'png') contentType = 'image/png';
-        else if (extension === 'webp') contentType = 'image/webp';
 
-        // 3. Read file as base64 and convert to ArrayBuffer
-        // React Native's fetch().blob() often uploads 0 bytes to Supabase for large files on iOS
-        console.log(`Reading local file to Base64: ${localUri}`);
-        const base64Str = await FileSystem.readAsStringAsync(localUri, {
-            encoding: FileSystem.EncodingType.Base64,
-        });
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) throw new Error("No session");
 
-        // Manual decode to array buffer
-        const binaryString = atob(base64Str);
-        const len = binaryString.length;
-        const bytes = new Uint8Array(len);
-        for (let i = 0; i < len; i++) {
-            bytes[i] = binaryString.charCodeAt(i);
+        // 1. Handle base64 data URIs — write to temp file
+        if (uri.startsWith('data:')) {
+            const parts = uri.split(',');
+            const mimeType = parts[0].split(';')[0].split(':')[1] || 'image/png';
+            contentType = mimeType;
+            const base64 = parts[1];
+            const tempFileName = `temp_upload_${Date.now()}.${contentType.includes('png') ? 'png' : 'jpg'}`;
+            localUri = `${FileSystem.cacheDirectory}${tempFileName}`;
+            await FileSystem.writeAsStringAsync(localUri, base64, {
+                encoding: FileSystem.EncodingType.Base64,
+            });
+        } else if (uri.startsWith('http://') || uri.startsWith('https://')) {
+            // 2. Download remote URIs
+            const filename = uri.split('/').pop()?.split('?')[0] || `temp_${Date.now()}.jpg`;
+            const fileUri = `${FileSystem.cacheDirectory}${filename}`;
+            const dl = await FileSystem.downloadAsync(uri, fileUri);
+            if (dl.status !== 200) throw new Error(`Download failed: ${dl.status}`);
+            localUri = dl.uri;
         }
 
-        console.log(`Uploading ArrayBuffer to Supabase (size: ${bytes.length}, type: ${contentType})...`);
-        const { data, error } = await supabase.storage.from('media').upload(path, bytes.buffer, {
-            contentType: contentType,
-            upsert: true
-        });
+        // Infer content type from extension
+        const ext = localUri.split('.').pop()?.toLowerCase().split('?')[0] || 'jpg';
+        if (!uri.startsWith('data:')) {
+            if (ext === 'mp4') contentType = 'video/mp4';
+            else if (ext === 'mov') contentType = 'video/quicktime';
+            else if (ext === 'png') contentType = 'image/png';
+            else if (ext === 'webp') contentType = 'image/webp';
+        }
 
-        if (error) {
-            console.error('Supabase Upload Error:', error);
-            throw error;
+        // 3. Comprovar mida (per donar error clar en lloc de timeout silenciós)
+        let fileSize = 0;
+        try {
+            const info = await FileSystem.getInfoAsync(localUri);
+            fileSize = (info as any).size || 0;
+        } catch { /* no-fatal */ }
+        const fileSizeMB = fileSize / (1024 * 1024);
+        if (fileSize > 0 && fileSizeMB > 50) {
+            throw new Error(`Archivo demasiado grande (${fileSizeMB.toFixed(1)}MB). Máximo 50MB.`);
+        }
+
+        // 4. Pujar amb FileSystem.uploadAsync (BINARY_CONTENT + FOREGROUND) directament
+        // a l'endpoint REST de Supabase Storage. Streaming des de disc (no carrega el fitxer
+        // sencer a memòria com l'ArrayBuffer), que és el mètode recomanat per Expo/RN i el més
+        // fiable en dispositiu real. Afegim reintents per als talls de connexió del simulador.
+        const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+        const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+        const uploadUrl = `${supabaseUrl}/storage/v1/object/media/${path}`;
+        console.log(`Uploading ${fileSizeMB.toFixed(1)}MB to media/${path} (${contentType})`);
+
+        let lastErr: any = null;
+        for (let attempt = 1; attempt <= 4; attempt++) {
+            try {
+                const res = await FileSystem.uploadAsync(uploadUrl, localUri, {
+                    httpMethod: 'POST',
+                    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+                    sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
+                    headers: {
+                        'Authorization': `Bearer ${session.access_token}`,
+                        'apikey': anonKey,
+                        'Content-Type': contentType,
+                        'x-upsert': 'true',
+                        'cache-control': '3600',
+                    },
+                });
+                if (res.status >= 200 && res.status < 300) {
+                    lastErr = null;
+                    break;
+                }
+                // 4xx que no sigui de xarxa → error real, no reintentar
+                lastErr = new Error(`Upload HTTP ${res.status}: ${(res.body || '').slice(0, 160)}`);
+                if (res.status >= 400 && res.status < 500) {
+                    console.error('[uploadFile] HTTP error (no retry):', res.status, res.body?.slice(0, 200));
+                    break;
+                }
+            } catch (e: any) {
+                lastErr = e;
+                console.warn(`[uploadFile] intent ${attempt}/4 fallit: ${String(e?.message || e).slice(0, 120)}`);
+            }
+            if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 1200)); // 1.2s, 2.4s, 3.6s
+        }
+
+        if (lastErr) {
+            console.error('Supabase Upload Error:', lastErr);
+            throw lastErr;
         }
 
         const { data: { publicUrl } } = supabase.storage.from('media').getPublicUrl(path);
+        console.log('Upload success:', publicUrl);
         return publicUrl;
     } catch (err) {
         console.error('File Upload Failed:', err);
         throw err;
     }
 };
+
+
+
+
+
+
 
 
 // Helper to ensure profile exists (Self-healing for DB resets)
@@ -190,7 +225,8 @@ export const useStore = create<State>()(
             user: null,
             selectedInfluencerId: null,
             hasSeenOnboarding: false,
-            hasAcceptedLegal: false,
+            // Pantalla legal eliminada del flujo: sempre acceptat.
+            hasAcceptedLegal: true,
             influencers: [],
             generations: [],
 
@@ -198,6 +234,13 @@ export const useStore = create<State>()(
             setUser: (user) => set({ user }),
             setHasSeenOnboarding: (seen) => set({ hasSeenOnboarding: seen }),
             setHasAcceptedLegal: (accepted) => set({ hasAcceptedLegal: accepted }),
+            onboardingStepIndex: 0,
+            setOnboardingStepIndex: (index) => set({ onboardingStepIndex: index }),
+            pendingOnboardingReturn: false,
+            setPendingOnboardingReturn: (val) => set({ pendingOnboardingReturn: val }),
+
+            currencyDisplay: 'usd',
+            setCurrencyDisplay: (mode) => set({ currencyDisplay: mode }),
 
             checkSession: async (providedSession) => {
                 console.log("store: checkSession() started", providedSession ? "(with provided session)" : "(fetching from SDK)");
@@ -212,22 +255,59 @@ export const useStore = create<State>()(
                         session = fetchedSession;
                     }
 
-                    if (session) {
-                        set({ session });
-                        if (session.user) {
-                            console.log(`store: Querying profile for user ${session.user.id} (${session.user.email})...`);
+                    if (!session) {
+                        console.log("store: No session, clearing state...");
+                        set({ session: null, user: null });
+                        return;
+                    }
+
+                    set({ session });
+
+                    if (session.user) {
+                        const prev = get().user;
+                        if (!prev || prev.id !== session.user.id) {
+                            const authName =
+                                session.user.user_metadata?.full_name ||
+                                session.user.user_metadata?.name ||
+                                session.user.email?.split('@')[0] ||
+                                '';
+                            set({
+                                user: {
+                                    id: session.user.id,
+                                    email: session.user.email ?? '',
+                                    full_name: authName,
+                                    credits: 0,
+                                    tier: 'free',
+                                    subscription_source: null,
+                                },
+                            });
+                        }
+                    }
+
+                    console.log("store: checkSession() fast path done — profile & RC in background");
+
+                    if (!session.user) {
+                        return;
+                    }
+
+                    const sessionUserId = session.user.id;
+
+                    void (async () => {
+                        if (get().session?.user?.id !== sessionUserId) return;
+
+                        try {
+                            console.log(`store: Querying profile for user ${sessionUserId}...`);
                             const { data: profile, error: profileError } = await supabase
                                 .from('profiles')
                                 .select('*')
-                                .eq('id', session.user.id)
+                                .eq('id', sessionUserId)
                                 .single();
 
                             console.log("store: Profile query returned. profile =", !!profile, "error =", profileError);
 
-                            console.log("store: Profile query returned. Full Data:", JSON.stringify(profile, null, 2));
+                            if (get().session?.user?.id !== sessionUserId) return;
 
                             if (profile) {
-                                // Sync legal acceptance: if user accepted in onboarding (AsyncStorage) but profile has no timestamp
                                 const { hasAcceptedLegal, recordLegalAcceptanceInSupabase, acceptLegal } = await import('./legal');
                                 const localAccepted = await hasAcceptedLegal();
 
@@ -236,14 +316,15 @@ export const useStore = create<State>()(
                                     if (!localAccepted) await acceptLegal();
                                 } else if (localAccepted) {
                                     set({ hasAcceptedLegal: true });
-                                    recordLegalAcceptanceInSupabase(supabase, session.user.id).catch(() => { });
+                                    recordLegalAcceptanceInSupabase(supabase, sessionUserId).catch(() => {});
                                 }
 
-                                // Self-healing: If profile has no name, but Auth Metadata does (Google/Apple), sync it back
-                                const authName = session.user.user_metadata?.full_name || session.user.user_metadata?.name;
+                                const authName =
+                                    get().session?.user?.user_metadata?.full_name ||
+                                    get().session?.user?.user_metadata?.name;
                                 if (!profile.full_name && authName) {
                                     console.log("store: Syncing name from Auth metadata to profile...", authName);
-                                    supabase.from('profiles').update({ full_name: authName }).eq('id', session.user.id).then();
+                                    supabase.from('profiles').update({ full_name: authName }).eq('id', sessionUserId).then();
                                 }
 
                                 const userData = {
@@ -252,66 +333,59 @@ export const useStore = create<State>()(
                                     full_name: profile.full_name || authName || '',
                                     credits: profile.credits ?? 0,
                                     tier: profile.tier || 'free',
+                                    subscription_source: (profile as any).subscription_source ?? null,
                                 };
                                 console.log("store: Setting user state with credits:", userData.credits);
                                 set({ user: userData });
                             } else {
-                                // Profile missing (OAuth users, trigger failed, or DB reset): create it now (self-healing)
-                                const authName = session.user.user_metadata?.full_name || session.user.user_metadata?.name || '';
-                                const email = session.user.email ?? '';
-                                console.log("store: Profile missing, creating...", session.user.id);
-                                const { error: insertError } = await supabase.from('profiles').upsert({
-                                    id: session.user.id,
-                                    email,
-                                    full_name: authName || email.split('@')[0] || '',
-                                }, { onConflict: 'id' });
-                                if (insertError) {
-                                    console.warn("store: Failed to create profile:", insertError.message);
-                                } else {
-                                    console.log("store: Profile created successfully");
-                                }
-                                // Sync legal acceptance for new users who accepted in onboarding
-                                const { hasAcceptedLegal, recordLegalAcceptanceInSupabase } = await import('./legal');
-                                if (await hasAcceptedLegal()) {
-                                    recordLegalAcceptanceInSupabase(supabase, session.user.id).catch(() => { });
-                                }
+                                const s = get().session?.user;
+                                const authName =
+                                    s?.user_metadata?.full_name || s?.user_metadata?.name || s?.email?.split('@')[0] || '';
+                                console.log("store: Profile missing, using auth metadata until onboarding complete");
                                 set({
-                                    user: { id: session.user.id, email: session.user.email!, full_name: authName, credits: 10, tier: 'free' }
+                                    user: {
+                                        id: sessionUserId,
+                                        email: s?.email ?? '',
+                                        full_name: authName,
+                                        credits: 0,
+                                        tier: 'free',
+                                        subscription_source: null,
+                                    },
                                 });
                             }
 
-                            // Load Data (non-blocking)
+                            if (get().session?.user?.id !== sessionUserId) return;
+
                             console.log("store: Syncing data (non-blocking)...");
                             get().fetchInfluencers();
                             get().fetchGenerations();
 
-                            // Sync with RevenueCat
-                            if (session.user.id) {
-                                try {
-                                    // Don't run this in Expo Go as it doesn't support real RevenueCat keys
-                                    const Constants = require('expo-constants').default;
-                                    const isExpoGo = Constants.appOwnership === 'expo';
-
-                                    if (!isExpoGo) {
-                                        const Purchases = require('react-native-purchases').default;
-                                        await Purchases.logIn(session.user.id);
-                                        console.log("RevenueCat: User logged in successfully", session.user.id);
-                                    } else {
-                                        console.log("RevenueCat: Skipping logIn in Expo Go.");
-                                    }
-                                } catch (e) {
-                                    console.warn("RevenueCat (store): logIn error", e);
+                            try {
+                                const Constants = require('expo-constants').default;
+                                const isExpoGo = Constants.appOwnership === 'expo';
+                                if (!isExpoGo && ensureRevenueCatConfigured()) {
+                                    const Purchases = require('react-native-purchases').default;
+                                    void Purchases.logIn(sessionUserId)
+                                        .then(() => {
+                                            console.log("RevenueCat: User logged in successfully", sessionUserId);
+                                        })
+                                        .catch((e: unknown) => {
+                                            console.warn("RevenueCat (store): logIn error", e);
+                                        });
+                                } else {
+                                    console.log("RevenueCat: Skipping logIn in Expo Go.");
                                 }
+                            } catch (e) {
+                                console.warn("RevenueCat (store): logIn error", e);
                             }
+                        } catch (bgErr) {
+                            console.warn("store: checkSession background error:", bgErr);
                         }
-                    } else {
-                        console.log("store: No session, clearing state...");
-                        set({ session: null, user: null });
-                    }
+                    })();
+
                     console.log("store: checkSession() finished successfully");
                 } catch (e: any) {
                     console.warn("store: Error in checkSession:", e);
-                    // Invalid/expired refresh token: clear session and sign out to remove stale tokens
                     const msg = String(e?.message || e?.msg || e?.error_description || '');
                     const isAuthError = msg.includes('Refresh Token') || msg.includes('refresh_token') ||
                         msg.includes('Invalid') || msg.includes('AuthApiError') || msg.includes('Not Found');
@@ -320,6 +394,37 @@ export const useStore = create<State>()(
                         supabase.auth.signOut().catch(() => { });
                     }
                 }
+            },
+
+            saveProfileFromOnboarding: async (quizData) => {
+                const session = get().session;
+                if (!session?.user) {
+                    console.warn("store: saveProfileFromOnboarding - no session");
+                    return;
+                }
+                const authName = session.user.user_metadata?.full_name || session.user.user_metadata?.name || '';
+                const fullName = quizData?.name?.trim() || authName || session.user.email?.split('@')[0] || '';
+                const { error } = await supabase.from('profiles').upsert({
+                    id: session.user.id,
+                    email: session.user.email ?? '',
+                    full_name: fullName,
+                    sector: quizData?.sector ?? null,
+                    business: quizData?.business ?? null,
+                    goal: quizData?.goal ?? null,
+                    source: quizData?.source ?? null,
+                    credits: get().user?.credits ?? 0,
+                    tier: get().user?.tier || 'free',
+                }, { onConflict: 'id' });
+                if (error) {
+                    console.error("store: saveProfileFromOnboarding error:", error);
+                    throw error;
+                }
+                console.log("store: Profile created from onboarding");
+                const { recordLegalAcceptanceInSupabase, hasAcceptedLegal } = await import('./legal');
+                if (await hasAcceptedLegal()) {
+                    recordLegalAcceptanceInSupabase(supabase, session.user.id).catch(() => { });
+                }
+                await get().fetchUser();
             },
 
             fetchInfluencers: async () => {
@@ -360,10 +465,11 @@ export const useStore = create<State>()(
                 });
 
                 if (error) throw error;
+
                 await get().fetchInfluencers(); // Refresh list
             },
 
-            createGeneration: async (type, influencerId, mediaUri, prompt, originalVideoUri) => {
+            createGeneration: async (type, influencerId, mediaUri, prompt, originalVideoUri, thumbnailUri, costCents) => {
                 const user = get().user;
                 if (!user) throw new Error("User not authenticated");
 
@@ -377,6 +483,13 @@ export const useStore = create<State>()(
                     publicUrl = await uploadFile(mediaUri, fileName);
                 }
 
+                // Handle thumbnail for videos (useful for gallery previews)
+                let publicThumbnailUrl = thumbnailUri;
+                if (type === 'motion' && thumbnailUri && !thumbnailUri.startsWith('http')) {
+                    const thumbFileName = `${user.id}/${Date.now()}_thumb.jpg`;
+                    publicThumbnailUrl = await uploadFile(thumbnailUri, thumbFileName);
+                }
+
                 const payload: any = {
                     user_id: user.id,
                     type,
@@ -387,11 +500,13 @@ export const useStore = create<State>()(
 
                 if (type === 'motion') {
                     payload.video_url = publicUrl;
+                    payload.image_url = publicThumbnailUrl; // Store thumbnail as image_url for videos
                 } else {
                     payload.image_url = publicUrl;
                 }
 
                 if (prompt) payload.prompt = prompt;
+                if (typeof costCents === 'number' && costCents > 0) payload.credits_spent = Math.round(costCents);
 
                 const { error } = await supabase.from('generations').insert(payload);
                 if (error) throw error;
@@ -569,10 +684,8 @@ export const useStore = create<State>()(
 
                     if (error) throw error;
 
-                    // If RPC returns false (insufficient funds on server), rollback
-                    if (data === false) {
-                        set({ user: { ...user, credits: previousCredits } });
-                        return false;
+                    if (typeof data === 'number') {
+                        set({ user: { ...user, credits: data } });
                     }
                     return true;
 
@@ -611,16 +724,61 @@ export const useStore = create<State>()(
                     const { error } = await supabase.from('error_logs').insert(payload);
 
                     if (error) {
-                        console.warn("Initial log failed, retrying without user_id:", error.message);
-                        // Retry without user_id in case of Foreign Key violation (orphaned auth user)
-                        const fallbackPayload = { ...payload, user_id: null };
-                        const { error: retryError } = await supabase.from('error_logs').insert(fallbackPayload);
-                        if (retryError) console.error("Failed to log error to Supabase (retry):", retryError);
+                        // Silent failure for Supabase logging to avoid infinite loops or confusing logs
+                        console.warn("[logError] Supabase log failed (likely RLS or FK):", error.message);
+
+                        // Retry once without user_id if it was an FK error
+                        if (error.code === '23503' && payload.user_id) {
+                            const { error: retryError } = await supabase.from('error_logs').insert({ ...payload, user_id: null });
+                            if (retryError) console.warn("[logError] Supabase anonymous retry failed:", retryError.message);
+                        }
                     }
                 } catch (e) {
                     // Fallback to console if logging fails
                     console.error("Critical: Failed to execute logError", e);
                 }
+            },
+
+            /** Obre canals Realtime de Supabase per profiles i generations.
+             *  Retorna una funció de cleanup per tancar-los. */
+            startRealtimeSync: (userId: string) => {
+                const profileChannel = supabase
+                    .channel(`profile:${userId}`)
+                    .on(
+                        'postgres_changes' as any,
+                        { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+                        (payload: any) => {
+                            const profile = payload.new;
+                            if (!profile) return;
+                            set((state) => ({
+                                user: state.user ? {
+                                    ...state.user,
+                                    credits: profile.credits ?? state.user.credits,
+                                    tier: profile.tier || state.user.tier,
+                                    subscription_source: profile.subscription_source ?? state.user.subscription_source,
+                                    full_name: profile.full_name || state.user.full_name,
+                                } : state.user,
+                            }));
+                        }
+                    )
+                    .subscribe();
+
+                const genChannel = supabase
+                    .channel(`generations:${userId}`)
+                    .on(
+                        'postgres_changes' as any,
+                        { event: '*', schema: 'public', table: 'generations', filter: `user_id=eq.${userId}` },
+                        () => {
+                            // Refrescar la llista de generacions quan hi ha canvis
+                            get().fetchGenerations();
+                        }
+                    )
+                    .subscribe();
+
+                return () => {
+                    supabase.removeChannel(profileChannel);
+                    supabase.removeChannel(genChannel);
+                };
             },
 
             fetchUser: async () => {
@@ -645,6 +803,7 @@ export const useStore = create<State>()(
                                 ...baseUser,
                                 credits: profile.credits ?? 0,
                                 tier: profile.tier || 'free',
+                                subscription_source: (profile as any).subscription_source ?? null,
                                 full_name: profile.full_name || baseUser.full_name || '',
                             },
                         };
@@ -661,8 +820,18 @@ export const useStore = create<State>()(
                 user: state.user,
                 selectedInfluencerId: state.selectedInfluencerId,
                 hasSeenOnboarding: state.hasSeenOnboarding,
-                hasAcceptedLegal: state.hasAcceptedLegal,
+                // hasAcceptedLegal NO es persisteix: la pantalla legal s'ha eliminat del flux,
+                // sempre s'usa el default `true` per evitar que usuaris antics quedin bloquejats.
+                onboardingStepIndex: state.onboardingStepIndex,
+                pendingOnboardingReturn: state.pendingOnboardingReturn,
+                currencyDisplay: state.currencyDisplay,
             }),
+            onRehydrateStorage: () => (state) => {
+                // Salvavides: força hasAcceptedLegal=true encara que vingui false d'una instal·lació anterior.
+                if (state && state.hasAcceptedLegal !== true) {
+                    state.hasAcceptedLegal = true;
+                }
+            },
         }
     )
 );

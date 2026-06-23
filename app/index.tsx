@@ -1,17 +1,15 @@
+import React from 'react';
 import { Redirect } from 'expo-router';
 import { useStore } from '../lib/store';
 
 export default function Index() {
-    const session = useStore((state) => state.session);
-    const hasSeenOnboarding = useStore((state) => state.hasSeenOnboarding);
+    const { session, pendingOnboardingReturn } = useStore();
 
-    // Simple authentication guard
     if (session) {
+        if (pendingOnboardingReturn) {
+            return <Redirect href="/tutorial" />;
+        }
         return <Redirect href="/(tabs)" />;
-    }
-
-    if (hasSeenOnboarding) {
-        return <Redirect href="/auth" />;
     }
 
     return <Redirect href="/onboarding" />;

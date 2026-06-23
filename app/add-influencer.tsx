@@ -1,104 +1,122 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, TextInput, ScrollView, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Image, TextInput, ScrollView, Alert, ActivityIndicator, Dimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { X, Camera } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useStore } from '../lib/store';
+import { chargeCentsImage } from '../lib/monetization';
+import { formatAppBalanceFromUsdCents, formatAppUnitPrice, useAppCurrencyDisplay } from '../lib/appCurrencyDisplay';
+
+const { width } = Dimensions.get('window');
 
 export default function AddInfluencerScreen() {
     const router = useRouter();
     const { createInfluencer, checkCredits, user } = useStore();
-    const [name, setName] = useState('');
-    const [image, setImage] = useState<string | null>(null);
-    const [isSaving, setIsSaving] = useState(false);
+    const currencyDisplay = useAppCurrencyDisplay();
 
-    const pickImage = async () => {
-        let result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsEditing: false,
-            aspect: [3, 4],
-            quality: 1,
-        });
+    // Using safer names to avoid any potential collision with internal properties or global Image component
+    const [influencerName, setInfluencerName] = useState('');
+    const [selectedPhotoUri, setSelectedPhotoUri] = useState<string | null>(null);
+    const [creationPrompt, setCreationPrompt] = useState('');
+    const [isProcessLoading, setIsProcessLoading] = useState(false);
 
-        if (!result.canceled && result.assets && result.assets.length > 0) {
-            setImage(result.assets[0].uri);
+    const handlePhotoSelection = async () => {
+        try {
+            let result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                allowsEditing: false,
+                aspect: [3, 4],
+                quality: 0.6,
+            });
+
+            if (!result.canceled && result.assets && result.assets.length > 0) {
+                setSelectedPhotoUri(result.assets[0].uri);
+            }
+        } catch (err) {
+            console.error("Gallery error:", err);
+            Alert.alert("Error", "No se pudo abrir la galería.");
         }
     };
 
-    const handleSave = async () => {
-        if (!name.trim()) {
+    const handleFormSubmission = async () => {
+        if (!influencerName.trim()) {
             Alert.alert("Error", "Por favor ponle un nombre a tu influencer.");
             return;
         }
-        if (!image) {
+        if (!selectedPhotoUri) {
             Alert.alert("Error", "Por favor selecciona una foto para tu influencer.");
             return;
         }
 
-        const cost = 1;
-        if (!checkCredits(cost)) {
-            Alert.alert("Créditos insuficientes", `Necesitas ${cost} crédito para crear un influencer. Tienes ${user?.credits || 0}.`, [
+        const costPerInfluencer = chargeCentsImage();
+        const imageCostLabel = formatAppUnitPrice('image', currencyDisplay);
+        const hasEnoughCredits = typeof checkCredits === 'function' ? checkCredits(costPerInfluencer) : (user?.credits || 0) >= costPerInfluencer;
+
+        if (!hasEnoughCredits) {
+            Alert.alert("Saldo insuficiente", `Necesitas ${imageCostLabel}. Tu saldo: ${formatAppBalanceFromUsdCents(user?.credits, currencyDisplay)}.`, [
                 { text: "Cancelar", style: "cancel" },
-                { text: "Conseguir Créditos", onPress: () => router.push('/pricing') }
+                { text: "Añadir saldo", onPress: () => router.push('/plan-balance') }
             ]);
             return;
         }
 
-        setIsSaving(true);
+        setIsProcessLoading(true);
         try {
-            await createInfluencer(name.trim(), image);
+            await createInfluencer(influencerName.trim(), selectedPhotoUri, creationPrompt.trim());
             router.back();
         } catch (error) {
             console.error("Error saving influencer:", error);
-            Alert.alert("Error", "No se pudo guardar el influencer. Inténtalo de nuevo.");
+            Alert.alert("Error", "No se pudo guardar. Inténtalo de nuevo.");
         } finally {
-            setIsSaving(false);
+            setIsProcessLoading(false);
         }
     };
 
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+                <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn}>
                     <X size={28} color="#FFF" />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Añadir Influencer</Text>
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 100 }]}>
-                <View style={styles.inputGroup}>
-                    <Text style={styles.label}>Nombre de tu influencer</Text>
+            <ScrollView contentContainerStyle={[styles.scrollArea, { paddingBottom: 100 }]}>
+                <View style={styles.formGroup}>
+                    <Text style={styles.fieldLabel}>Nombre de tu influencer</Text>
                     <TextInput
-                        style={styles.input}
+                        style={styles.textInputField}
                         placeholder="Ej: Sofia, Leonard..."
                         placeholderTextColor="#444"
-                        value={name}
-                        onChangeText={setName}
+                        value={influencerName}
+                        onChangeText={setInfluencerName}
                     />
                 </View>
 
-                <TouchableOpacity style={styles.imagePicker} onPress={pickImage}>
-                    {image ? (
-                        <Image source={{ uri: image }} style={styles.previewImage} />
+                <TouchableOpacity style={styles.photoPickerBox} onPress={handlePhotoSelection}>
+                    {selectedPhotoUri ? (
+                        <Image source={{ uri: selectedPhotoUri }} style={styles.imagePreviewFull} />
                     ) : (
-                        <View style={styles.placeholder}>
+                        <View style={styles.emptyPlaceholder}>
                             <Camera size={32} color="#666" />
-                            <Text style={styles.placeholderText}>Añadir foto</Text>
+                            <Text style={styles.emptyPlaceholderText}>Añadir foto</Text>
                         </View>
                     )}
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                    style={[styles.saveBtn, (!name || !image || isSaving || !checkCredits(1)) && styles.saveBtnDisabled]}
-                    onPress={handleSave}
-                    disabled={!name || !image || isSaving || !checkCredits(1)}
+                    style={[styles.submitActionBtn, (!influencerName || !selectedPhotoUri || isProcessLoading) && styles.submitBtnDisabled]}
+                    onPress={handleFormSubmission}
+                    disabled={!influencerName || !selectedPhotoUri || isProcessLoading}
                 >
-                    {isSaving ? (
+                    {isProcessLoading ? (
                         <ActivityIndicator color="#000" />
                     ) : (
-                        <Text style={styles.saveBtnText}>Guardar Influencer (1 crédito)</Text>
+                        <Text style={styles.submitBtnLabel}>
+                            Guardar Influencer ({formatAppUnitPrice('image', currencyDisplay)})
+                        </Text>
                     )}
                 </TouchableOpacity>
             </ScrollView>
@@ -123,16 +141,16 @@ const styles = StyleSheet.create({
         fontSize: 20,
         fontWeight: '700',
     },
-    backBtn: {
+    closeBtn: {
         padding: 4,
     },
-    content: {
+    scrollArea: {
         padding: 24,
         alignItems: 'center',
     },
-    imagePicker: {
-        width: '65%',
-        aspectRatio: 1,
+    photoPickerBox: {
+        width: width * 0.65,
+        aspectRatio: 3 / 4,
         borderRadius: 20,
         backgroundColor: '#1E1E1E',
         justifyContent: 'center',
@@ -142,25 +160,25 @@ const styles = StyleSheet.create({
         borderColor: '#333',
         overflow: 'hidden',
     },
-    previewImage: {
+    imagePreviewFull: {
         width: '100%',
         height: '100%',
         resizeMode: 'cover',
     },
-    placeholder: {
+    emptyPlaceholder: {
         alignItems: 'center',
         gap: 8,
     },
-    placeholderText: {
+    emptyPlaceholderText: {
         color: '#666',
         fontSize: 14,
         fontWeight: '600',
     },
-    inputGroup: {
+    formGroup: {
         width: '100%',
         marginBottom: 32,
     },
-    label: {
+    fieldLabel: {
         color: '#666',
         fontSize: 12,
         fontWeight: '700',
@@ -168,7 +186,7 @@ const styles = StyleSheet.create({
         marginBottom: 10,
         letterSpacing: 0.5,
     },
-    input: {
+    textInputField: {
         backgroundColor: '#1E1E1E',
         borderRadius: 12,
         paddingHorizontal: 16,
@@ -178,7 +196,7 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#333',
     },
-    saveBtn: {
+    submitActionBtn: {
         backgroundColor: '#D4FF00',
         flexDirection: 'row',
         alignItems: 'center',
@@ -187,34 +205,12 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         width: '100%',
     },
-    saveBtnDisabled: {
+    submitBtnDisabled: {
         opacity: 0.5,
     },
-    saveBtnText: {
+    submitBtnLabel: {
         color: '#000',
         fontSize: 16,
         fontWeight: '700',
     },
-    creditInfoContainer: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        marginBottom: 12,
-    },
-    creditBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
-        gap: 6,
-    },
-    creditText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#FFF',
-    },
-    creditTextError: {
-        color: '#FF453A',
-    }
 });

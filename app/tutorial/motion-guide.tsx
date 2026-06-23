@@ -1,36 +1,91 @@
-import React from 'react';
-import { View, Image, StyleSheet, TouchableOpacity, Dimensions } from 'react-native';
+import React, { useState, useRef } from 'react';
+import { USD_PRICE } from '../../lib/monetization';
+import { formatAppUsdUnitAmount, useAppCurrencyDisplay } from '../../lib/appCurrencyDisplay';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Dimensions } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
-import { StatusBar } from 'expo-status-bar';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { X, Video, Image as ImageIcon, Settings } from 'lucide-react-native';
 
-const { width, height } = Dimensions.get('window');
+const { width } = Dimensions.get('window');
+const CARD_WIDTH = width - 48;
+const ITEM_WIDTH = width;
+
+const STEPS = [
+    { id: '1', num: '1', title: 'Video de referencia', desc: 'Elige el movimiento que quieres replicar: sube uno tuyo o selecciona de la librería (cine, producto, viral...).', icon: Video },
+    { id: '2', num: '2', title: 'Foto de tu personaje', desc: 'Sube una foto clara del rostro. La IA transferirá ese rostro al movimiento del video.', icon: ImageIcon },
+    { id: '3', num: '3', title: '¿Qué fondo quieres?', desc: 'Activado: el resultado usa el fondo de la foto de tu personaje (tu escenario). Desactivado: usa el fondo del video (escenario del movimiento).', icon: Settings },
+];
 
 export default function MotionGuideScreen() {
     const router = useRouter();
-    const insets = useSafeAreaInsets();
+    const currencyDisplay = useAppCurrencyDisplay();
+    const [index, setIndex] = useState(0);
+    const listRef = useRef<FlatList>(null);
+
+    const onScroll = (e: any) => {
+        const i = Math.round(e.nativeEvent.contentOffset.x / ITEM_WIDTH);
+        if (i !== index) setIndex(i);
+    };
+
+    const renderStep = ({ item }: { item: typeof STEPS[0] }) => {
+        const Icon = item.icon;
+        return (
+            <View style={[styles.stepWrapper, { width: ITEM_WIDTH }]}>
+                <View style={styles.stepCard}>
+                    <View style={styles.stepHeader}>
+                        <View style={styles.stepNum}>
+                            <Text style={styles.stepNumText}>{item.num}</Text>
+                        </View>
+                        <Icon size={28} color="#D4FF00" style={{ marginLeft: 12 }} />
+                    </View>
+                    <Text style={styles.stepTitle}>{item.title}</Text>
+                    <Text style={styles.stepDesc}>{item.desc}</Text>
+                </View>
+            </View>
+        );
+    };
 
     return (
-        <View style={styles.container}>
-            <StatusBar style="light" />
+        <SafeAreaView style={styles.container}>
+            <View style={styles.header}>
+                <Text style={styles.headerTitle}>Motion Control</Text>
+                <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn}>
+                    <X size={28} color="#FFF" />
+                </TouchableOpacity>
+            </View>
 
-            {/* Full-screen image */}
-            <Image
-                source={require('../../assets/motion-guide.png')}
-                style={styles.image}
-                resizeMode="contain"
+            <Text style={styles.intro}>
+                Transfiere el movimiento de un video a tu personaje. Precio:{' '}
+                {formatAppUsdUnitAmount(USD_PRICE.motionPerSecond, currencyDisplay)} por segundo de vídeo de referencia.
+            </Text>
+
+            <FlatList
+                ref={listRef}
+                data={STEPS}
+                renderItem={renderStep}
+                keyExtractor={(item) => item.id}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={onScroll}
+                onScroll={onScroll}
+                scrollEventThrottle={16}
+                decelerationRate="fast"
+                snapToInterval={ITEM_WIDTH}
+                snapToAlignment="start"
+                contentContainerStyle={styles.listContent}
             />
 
-            {/* Close button */}
-            <TouchableOpacity
-                style={[styles.closeBtn, { top: insets.top + 12 }]}
-                onPress={() => router.back()}
-                activeOpacity={0.8}
-            >
-                <X size={22} color="#FFF" />
+            <View style={styles.dots}>
+                {STEPS.map((_, i) => (
+                    <View key={i} style={[styles.dot, i === index && styles.dotActive]} />
+                ))}
+            </View>
+
+            <TouchableOpacity style={styles.ctaButton} onPress={() => router.back()}>
+                <Text style={styles.ctaText}>Entendido</Text>
             </TouchableOpacity>
-        </View>
+        </SafeAreaView>
     );
 }
 
@@ -38,21 +93,122 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#000',
-        justifyContent: 'center',
-        alignItems: 'center',
     },
-    image: {
-        width: width,
-        height: height,
+    header: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: 24,
+        paddingTop: 16,
+        paddingBottom: 8,
+    },
+    headerTitle: {
+        fontSize: 24,
+        fontWeight: '900',
+        color: '#FFF',
+        textTransform: 'uppercase',
+        letterSpacing: 1,
     },
     closeBtn: {
-        position: 'absolute',
-        right: 20,
-        width: 38,
-        height: 38,
-        borderRadius: 19,
-        backgroundColor: 'rgba(255,255,255,0.15)',
+        padding: 4,
+        backgroundColor: '#1A1A1A',
+        borderRadius: 20,
+    },
+    intro: {
+        color: '#888',
+        fontSize: 16,
+        lineHeight: 22,
+        paddingHorizontal: 24,
+        marginBottom: 30,
+        fontWeight: '500',
+    },
+    listContent: {
+        paddingBottom: 32,
+    },
+    stepWrapper: {
+        flex: 1,
+        paddingHorizontal: 24,
         justifyContent: 'center',
         alignItems: 'center',
+    },
+    stepCard: {
+        width: CARD_WIDTH,
+        backgroundColor: '#0A0A0A',
+        borderRadius: 32,
+        padding: 32,
+        borderWidth: 1,
+        borderColor: '#1A1A1A',
+        shadowColor: "#000",
+        shadowOpacity: 0.5,
+        shadowRadius: 20,
+        elevation: 10,
+    },
+    stepHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 24,
+    },
+    stepNum: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: '#D4FF00',
+        alignItems: 'center',
+        justifyContent: 'center',
+        shadowColor: "#D4FF00",
+        shadowOpacity: 0.3,
+        shadowRadius: 10,
+    },
+    stepNumText: {
+        color: '#000',
+        fontSize: 20,
+        fontWeight: '900',
+    },
+    stepTitle: {
+        color: '#FFF',
+        fontSize: 22,
+        fontWeight: '800',
+        marginBottom: 12,
+    },
+    stepDesc: {
+        color: '#999',
+        fontSize: 16,
+        lineHeight: 26,
+        fontWeight: '400',
+    },
+    dots: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        gap: 12,
+        marginBottom: 32,
+    },
+    dot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#222',
+    },
+    dotActive: {
+        backgroundColor: '#D4FF00',
+        width: 32,
+    },
+    ctaButton: {
+        marginHorizontal: 24,
+        backgroundColor: '#D4FF00',
+        paddingVertical: 20,
+        borderRadius: 24,
+        alignItems: 'center',
+        marginBottom: 16,
+        shadowColor: "#D4FF00",
+        shadowOpacity: 0.2,
+        shadowRadius: 15,
+    },
+    ctaText: {
+        color: '#000',
+        fontSize: 18,
+        fontWeight: '900',
+        textTransform: 'uppercase',
+        letterSpacing: 1,
     },
 });

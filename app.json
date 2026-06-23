@@ -1,35 +1,92 @@
 {
   "expo": {
-    "name": "INFLU AI",
+    "name": "REPLY",
     "slug": "influ-ai",
-    "version": "1.0.0",
+    "version": "1.0.9",
     "scheme": "influ-ai",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/app-icon-1024.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "image": "./assets/splash-fullscreen.png",
+      "resizeMode": "cover",
+      "backgroundColor": "#0d0d0d"
     },
     "ios": {
-      "supportsTablet": true
+      "buildNumber": "23",
+      "supportsTablet": true,
+      "usesAppleSignIn": true,
+      "bundleIdentifier": "com.manu.reply",
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "splash": {
+        "image": "./assets/splash-fullscreen.png",
+        "resizeMode": "cover",
+        "backgroundColor": "#0d0d0d"
+      },
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Accedemos a tu galería para que elijas las fotos que la IA (Kling/Nano Banana) transformará en video o editará.",
+        "NSPhotoLibraryAddUsageDescription": "Guardamos en tu galería las imágenes y vídeos que descargas desde tu historial de creaciones.",
+        "NSCameraUsageDescription": "Necesitamos la cámara para que captures contenido que será procesado directamente por nuestras herramientas de IA.",
+        "NSMicrophoneUsageDescription": "Requerido para capturar audio en las funciones de creación de video con Motion Control."
+      }
     },
     "android": {
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./assets/app-icon-1024.png",
+        "backgroundColor": "#000000"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
+      ],
+      "package": "com.manu.reply"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/app-icon-1024.png"
     },
     "plugins": [
       "expo-video",
-      "expo-audio"
-    ]
+      "expo-audio",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Accedemos a tu galería para que elijas fotos y vídeos para tus creaciones.",
+          "savePhotosPermission": "Guardamos en tu galería las imágenes y vídeos que descargas desde tu historial de creaciones.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-web-browser",
+      "expo-apple-authentication",
+      "expo-dev-client",
+      "@react-native-firebase/app",
+      "./plugins/withFirebaseNonModularHeaders",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "15.1",
+            "buildReactNativeFromSource": true
+          }
+        }
+      ],
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7a4ff8e1-90e4-43b6-8c0f-fc8839f33201"
+      }
+    },
+    "owner": "replyapppro"
   }
 }

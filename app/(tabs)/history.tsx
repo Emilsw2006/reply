@@ -1,29 +1,124 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Image, FlatList, TouchableOpacity, Dimensions, ScrollView, Modal, Share, Alert } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, Image, FlatList, TouchableOpacity, Dimensions, Modal, Share, Alert, Platform, useWindowDimensions, ActivityIndicator, Linking } from 'react-native';
+import { scale, fScale } from '../../lib/responsive';
+import { useTabSwipe } from '../../lib/useTabSwipe';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Trash2, Play, Settings, Image as ImageIcon, Users, X, Layers, Plus, Share2, Download } from 'lucide-react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { useStore } from '../../lib/store';
+import { formatAppBalanceFromUsdCents, useAppCurrencyDisplay } from '../../lib/appCurrencyDisplay';
+import { tabGreetingStyles, GREETING_TO_PRIMARY_TOP_OFFSET } from '../../lib/tabGreetingStrip';
+import { FLOATING_TAB_BAR_BOTTOM_OFFSET, FLOATING_TAB_BAR_HEIGHT } from '../../lib/floatingTabBarInset';
 import { useRouter } from 'expo-router';
 import { BlurView } from 'expo-blur';
 
-const { width } = Dimensions.get('window');
-const COLUMN_WIDTH = (width - 48) / 2;
+const GRID_PADDING = scale(24);
+const GRID_GAP = scale(8);
+const MEDIA_NUM_COLUMNS = 3;
+/** Amplada de cel·la per la graella de mitjans (3 columnes, padding i vores). */
+function mediaColumnWidth(screenWidth: number) {
+    return (screenWidth - GRID_PADDING * 2 - GRID_GAP * (MEDIA_NUM_COLUMNS - 1)) / MEDIA_NUM_COLUMNS;
+}
+const SCREEN_WIDTH = Dimensions.get('window').width;
+/** Estil legacy no usat en el render actual; manté coherència amb l’antiga graella de 2 columnes. */
+const LEGACY_TWO_COL_WIDTH = (SCREEN_WIDTH - GRID_PADDING * 2) / 2;
+const CARD_ASPECT = 1;
+const SHARE_MESSAGE_VIDEO = '¡Mira este video que creé con Reply! Creado con IA 🎬';
+const SHARE_MESSAGE_IMAGE = '¡Mira lo que creé con Reply! Creado con IA ✨';
+
+function mediaExtension(uri: string, isVideo: boolean) {
+    const dataMatch = uri.match(/^data:([^;]+);base64,/i);
+    if (dataMatch?.[1]) {
+        if (dataMatch[1].includes('png')) return 'png';
+        if (dataMatch[1].includes('webp')) return 'webp';
+        if (dataMatch[1].includes('quicktime')) return 'mov';
+        if (dataMatch[1].includes('mp4')) return 'mp4';
+    }
+
+    const clean = uri.split('?')[0]?.split('#')[0] ?? '';
+    const ext = clean.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+    if (ext && ['jpg', 'jpeg', 'png', 'webp', 'mp4', 'mov', 'webm'].includes(ext)) return ext;
+    return isVideo ? 'mp4' : 'jpg';
+}
+
+async function ensureGallerySavePermission() {
+    const current = await MediaLibrary.getPermissionsAsync(false);
+    if (current.status === 'granted') return true;
+
+    const requested = current.canAskAgain ? await MediaLibrary.requestPermissionsAsync(false) : current;
+    if (requested.status === 'granted') return true;
+
+    Alert.alert(
+        'Permiso necesario',
+        'Para guardar el archivo en tu galería, activa el permiso de Fotos para Reply.',
+        [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Abrir ajustes', onPress: () => Linking.openSettings().catch(() => {}) },
+        ]
+    );
+    return false;
+}
+
+async function prepareMediaForGallery(uri: string, isVideo: boolean) {
+    const ext = mediaExtension(uri, isVideo);
+    const target = `${FileSystem.cacheDirectory}reply_${isVideo ? 'video' : 'image'}_${Date.now()}.${ext}`;
+
+    if (uri.startsWith('data:')) {
+        const base64 = uri.split(',')[1];
+        if (!base64) throw new Error('El archivo generado no tiene datos válidos.');
+        await FileSystem.writeAsStringAsync(target, base64, { encoding: FileSystem.EncodingType.Base64 });
+        return target;
+    }
+
+    if (uri.startsWith('file://')) return uri;
+
+    const downloaded = await FileSystem.downloadAsync(uri, target);
+    if (downloaded.status && downloaded.status >= 400) {
+        throw new Error(`No se pudo descargar el archivo (${downloaded.status}).`);
+    }
+    return downloaded.uri;
+}
+
+/** Alçada aproximada del bloc salutació + filtres (FlatList header) per centrar l’estat buit */
+const HISTORY_LIST_HEADER_APPROX_H = scale(168);
 
 export default function HistoryScreen() {
+    const insets = useSafeAreaInsets();
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    const columnWidth = mediaColumnWidth(windowWidth);
+
+    const creditsHeaderH = 52;
+    const tabBarVisualSpace =
+        FLOATING_TAB_BAR_BOTTOM_OFFSET + FLOATING_TAB_BAR_HEIGHT + Math.max(insets.bottom, 12);
+    const flatListViewportH =
+        windowHeight - insets.top - insets.bottom - creditsHeaderH;
+    const emptyBlockMinHeight = Math.max(
+        260,
+        flatListViewportH - HISTORY_LIST_HEADER_APPROX_H - tabBarVisualSpace
+    );
+
     const { influencers, generations, fetchGenerations, fetchInfluencers, user, deleteInfluencer, deleteGeneration } = useStore();
+    const currencyDisplay = useAppCurrencyDisplay();
     const router = useRouter();
     const [activeTab, setActiveTab] = useState<'influencers' | 'media'>('media');
     const [filter, setFilter] = useState<'all' | 'motion' | 'image'>('all');
-    const [selectedImageForView, setSelectedImageForView] = useState<{ uri: string, type: 'influencer' | 'generation', id: string, name?: string, original_video_url?: string } | null>(null);
+    const [selectedImageForView, setSelectedImageForView] = useState<{ uri: string, type: 'influencer' | 'generation', id: string, name?: string, original_video_url?: string, isVideo?: boolean } | null>(null);
 
     useEffect(() => {
         fetchGenerations();
         fetchInfluencers();
     }, []);
+
+    useEffect(() => {
+        const urls = [
+            ...influencers.map(i => i.image),
+            ...generations.map(g => g.image_url),
+        ].filter((u): u is string => !!u && u.startsWith('http'));
+        urls.forEach(url => Image.prefetch(url).catch(() => {}));
+    }, [influencers, generations]);
 
     const handleDelete = async (item: { id: string, type: 'influencer' | 'generation' }) => {
         if (item.type === 'influencer') {
@@ -54,7 +149,7 @@ export default function HistoryScreen() {
                         style={styles.thumbnailCard}
                         onPress={() => setSelectedImageForView({ uri: item.image, type: 'influencer', id: item.id, name: item.name })}
                     >
-                        <Image source={{ uri: item.image }} style={styles.thumbnailImage} />
+                        <Image source={{ uri: item.image }} style={styles.thumbnailImage} resizeMode="cover" />
                         <TouchableOpacity
                             style={styles.miniDeleteButton}
                             onPress={() => handleDelete({ id: item.id, type: 'influencer' })}
@@ -64,15 +159,15 @@ export default function HistoryScreen() {
                     </TouchableOpacity>
 
                     <View style={styles.multishotSection}>
-                        {multishots.length > 0 ? (
-                            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                        {multishots.length > 0 && (
+                            <View style={styles.multishotThumbsRow}>
                                 {multishots.map((shot) => (
                                     <TouchableOpacity
                                         key={shot.id}
                                         style={styles.thumbnailCard}
                                         onPress={() => setSelectedImageForView({ uri: shot.image_url || '', type: 'generation', id: shot.id })}
                                     >
-                                        <Image source={{ uri: shot.image_url }} style={styles.thumbnailImage} />
+                                        <Image source={{ uri: shot.image_url }} style={styles.thumbnailImage} resizeMode="cover" />
                                         <TouchableOpacity
                                             style={styles.miniDeleteButton}
                                             onPress={() => handleDelete({ id: shot.id, type: 'generation' })}
@@ -81,22 +176,7 @@ export default function HistoryScreen() {
                                         </TouchableOpacity>
                                     </TouchableOpacity>
                                 ))}
-                                <TouchableOpacity
-                                    style={styles.createMultishotCardSquare}
-                                    onPress={() => router.push({ pathname: '/(tabs)/influ', params: { mode: 'multishot', selectedInfluencerId: item.id } })}
-                                >
-                                    <Layers size={24} color="#FFF" />
-                                    <Text style={styles.createMultishotText}>Multi Shot</Text>
-                                </TouchableOpacity>
-                            </ScrollView>
-                        ) : (
-                            <TouchableOpacity
-                                style={styles.createMultishotCardSquare}
-                                onPress={() => router.push({ pathname: '/(tabs)/influ', params: { mode: 'multishot', selectedInfluencerId: item.id } })}
-                            >
-                                <Layers size={24} color="#FFF" />
-                                <Text style={styles.createMultishotText}>Multi Shot</Text>
-                            </TouchableOpacity>
+                            </View>
                         )}
                     </View>
                 </View>
@@ -104,122 +184,176 @@ export default function HistoryScreen() {
         );
     };
 
-    const renderMediaItem = ({ item }: { item: any }) => (
-        <TouchableOpacity
-            style={styles.mediaCard}
-            onPress={() => setSelectedImageForView({ uri: item.image_url || item.video_url, type: 'generation', id: item.id, original_video_url: item.original_video_url })}
-        >
-            <Image
-                source={{ uri: item.image_url || item.video_url }}
-                style={[styles.mediaImage, { aspectRatio: item.type === 'motion' ? 9 / 16 : 3 / 4 }]}
+    const renderMediaItem = ({ item }: { item: any }) => {
+        const isVideo = item.type === 'motion' || (item.video_url && item.video_url.length > 0);
+        // Important: For videos, mediaUri must be the video_url to be played,
+        // and we use item.image_url as the thumbnail preview.
+        const mediaUri = isVideo ? item.video_url : item.image_url;
+        const thumbnailUri = item.image_url;
+
+        return (
+            <MediaThumbnail
+                item={item}
+                cardWidth={columnWidth}
+                mediaUri={mediaUri}
+                thumbnailUri={thumbnailUri}
+                isVideo={isVideo}
+                onPress={() => setSelectedImageForView({
+                    uri: mediaUri,
+                    type: 'generation',
+                    id: item.id,
+                    original_video_url: item.original_video_url,
+                    isVideo
+                })}
+                onDelete={() => handleDelete({ id: item.id, type: 'generation' })}
             />
-            {item.type === 'motion' && (
-                <View style={styles.videoBadge}>
-                    <Play size={12} color="#000" />
-                </View>
-            )}
-            <TouchableOpacity
-                style={styles.miniDeleteButton}
-                onPress={() => handleDelete({ id: item.id, type: 'generation' })}
-            >
-                <Trash2 size={14} color="#FFF" />
-            </TouchableOpacity>
-        </TouchableOpacity>
-    );
+        );
+    };
 
+    // Sub-component for video player to avoid hook issues
+    function VideoPreview({ mediaUri }: { mediaUri: string }) {
+        const player = useVideoPlayer(mediaUri, p => {
+            p.muted = true;
+            p.loop = true;
+            p.play();
+        });
 
-    const renderHeader = () => (
-        <View>
-            <View style={styles.greetingContainer}>
-                <Text style={styles.greetingText}>
-                    <Text style={styles.greetingGray}>{user?.full_name?.split(' ')[0] || 'Creator'},{'\n'}</Text>
-                    <Text style={styles.greetingColor}>{activeTab === 'media' ? 'tu historial de creación' : 'tus influencers'}</Text>
-                </Text>
-            </View>
+        return (
+            <VideoView
+                player={player}
+                style={styles.mediaImage}
+                contentFit="cover"
+                nativeControls={false}
+            />
+        );
+    }
 
-            {/* Square Selectors */}
-            <View style={styles.selectorRow}>
-                <TouchableOpacity
-                    style={styles.selectorCard}
-                    onPress={() => setActiveTab('media')}
-                >
-                    <View style={[styles.iconCircle, activeTab === 'media' && styles.activeIconCircle]}>
-                        <ImageIcon size={24} color={activeTab === 'media' ? '#000' : '#FFF'} />
-                    </View>
-                    <Text style={[styles.selectorText, activeTab === 'media' && styles.activeSelectorText]}>Galería</Text>
-                </TouchableOpacity>
+    // Sub-component for individual media thumbnails to handle video previews
+    function MediaThumbnail({ item, cardWidth, mediaUri, thumbnailUri, isVideo, onPress, onDelete }: any) {
+        // Show static thumbnail (image_url) immediately if video
+        const [showVideo, setShowVideo] = useState(false);
+        const [saving, setSaving] = useState(false);
 
-                <TouchableOpacity
-                    style={styles.selectorCard}
-                    onPress={() => setActiveTab('influencers')}
-                >
-                    <View style={[styles.iconCircle, activeTab === 'influencers' && styles.activeIconCircle]}>
-                        <Users size={24} color={activeTab === 'influencers' ? '#000' : '#FFF'} />
-                    </View>
-                    <Text style={[styles.selectorText, activeTab === 'influencers' && styles.activeSelectorText]}>Influencers</Text>
-                </TouchableOpacity>
-            </View>
+        // Defer video loading slightly to keep scroll smooth
+        useEffect(() => {
+            if (isVideo) {
+                const timer = setTimeout(() => setShowVideo(true), 1500); // Wait 1.5s before loading video
+                return () => clearTimeout(timer);
+            }
+        }, [isVideo]);
 
-            {/* Filter Bar (Only for Media for now, or unified) */}
-            {activeTab === 'media' && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                    <TouchableOpacity
-                        style={[styles.filterChip, filter === 'all' && styles.activeFilterChip]}
-                        onPress={() => setFilter('all')}
-                    >
-                        <Text style={[styles.filterText, filter === 'all' && styles.activeFilterText]}>Todo</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.filterChip, filter === 'motion' && styles.activeFilterChip]}
-                        onPress={() => setFilter('motion')}
-                    >
-                        <Text style={[styles.filterText, filter === 'motion' && styles.activeFilterText]}>Videos</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.filterChip, filter === 'image' && styles.activeFilterChip]}
-                        onPress={() => setFilter('image')}
-                    >
-                        <Text style={[styles.filterText, filter === 'image' && styles.activeFilterText]}>Imágenes</Text>
-                    </TouchableOpacity>
-                </ScrollView>
-            )}
+        const handleCardDownload = async (e: any) => {
+            e?.stopPropagation?.();
+            if (saving) return;
+            setSaving(true);
+            try {
+                const canSave = await ensureGallerySavePermission();
+                if (!canSave) return;
+                const localUri = await prepareMediaForGallery(mediaUri, isVideo);
+                await MediaLibrary.saveToLibraryAsync(localUri);
+                Alert.alert('Guardado', isVideo ? 'El vídeo se ha guardado en tu galería.' : 'La imagen se ha guardado en tu galería.');
+            } catch (error: any) {
+                console.error('Download failed:', error);
+                Alert.alert('Error al guardar', error.message || 'No se pudo guardar el archivo.');
+            } finally {
+                setSaving(false);
+            }
+        };
 
-            {((activeTab === 'media' && mediaItems.length > 0) || (activeTab === 'influencers' && influencers.length > 0)) && (
-                <View style={styles.contextualActions}>
-                    {activeTab === 'media' ? (
-                        <>
-                            <TouchableOpacity style={styles.miniActionBtn} onPress={() => router.push('/(tabs)')}>
-                                <Text style={styles.miniActionText}>Motion Control</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.miniActionBtn} onPress={() => router.push('/(tabs)/influ')}>
-                                <Text style={styles.miniActionText}>Crear imagen</Text>
-                            </TouchableOpacity>
-                        </>
+        return (
+            <TouchableOpacity style={[styles.mediaCard, { width: cardWidth }]} onPress={onPress}>
+                <View style={[styles.mediaImageWrapper, { aspectRatio: CARD_ASPECT }]}>
+                    {isVideo && showVideo ? (
+                        <VideoPreview mediaUri={mediaUri} />
                     ) : (
-                        <>
-                            <TouchableOpacity style={styles.miniActionBtn} onPress={() => router.push('/add-influencer')}>
-                                <Plus size={16} color="#FFF" />
-                                <Text style={styles.miniActionText}>Añadir</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.miniActionBtn} onPress={() => router.push({ pathname: '/(tabs)/influ', params: { mode: 'influencer' } })}>
-                                <Text style={styles.miniActionText}>Crear</Text>
-                            </TouchableOpacity>
-                        </>
+                        (isVideo && !thumbnailUri) ? (
+                            <View style={styles.videoThumbnailPlaceholder}>
+                                <View style={styles.videoPlayCircle}>
+                                    <Play size={24} color="#FFF" fill="rgba(255,255,255,0.2)" />
+                                </View>
+                                <Text style={styles.videoPlaceholderLabel}>VIDEO</Text>
+                            </View>
+                        ) : (
+                            <Image
+                                source={{ uri: isVideo ? (thumbnailUri || mediaUri) : (mediaUri || thumbnailUri) }}
+                                style={styles.mediaImage}
+                                resizeMode="cover"
+                            />
+                        )
                     )}
                 </View>
-            )}
+                {/* Play badge (esquerra) per indicar que és vídeo */}
+                {isVideo && (
+                    <View style={styles.videoBadge}>
+                        <Play size={10} color="#000" fill="#000" />
+                    </View>
+                )}
+                {/* Botó descarregar (separat del de borrar) */}
+                <TouchableOpacity
+                    style={styles.miniDownloadButton}
+                    onPress={handleCardDownload}
+                    disabled={saving}
+                >
+                    {saving
+                        ? <ActivityIndicator size="small" color="#FFF" />
+                        : <Download size={14} color="#FFF" />}
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.miniDeleteButton}
+                    onPress={onDelete}
+                >
+                    <Trash2 size={14} color="#FFF" />
+                </TouchableOpacity>
+            </TouchableOpacity>
+        );
+    }
 
-            <View style={{ height: 20 }} />
+
+    const renderListHeader = () => (
+        <View>
+            <View style={tabGreetingStyles.stripCompactInList} pointerEvents="box-none">
+                <View style={styles.greetingContainer}>
+                    <Text style={tabGreetingStyles.text}>
+                        <Text style={tabGreetingStyles.gray}>
+                            Hola {user?.full_name?.split(' ')[0] || 'Creator'},{'\n'}
+                        </Text>
+                        <Text style={tabGreetingStyles.white}>Tu historial de creación</Text>
+                    </Text>
+                </View>
+            </View>
+            <View style={styles.filterRow}>
+                <TouchableOpacity
+                    style={[styles.filterChip, filter === 'all' && styles.activeFilterChip]}
+                    onPress={() => setFilter('all')}
+                >
+                    <Text style={[styles.filterText, filter === 'all' && styles.activeFilterText]}>Todo</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.filterChip, filter === 'motion' && styles.activeFilterChip]}
+                    onPress={() => setFilter('motion')}
+                >
+                    <Text style={[styles.filterText, filter === 'motion' && styles.activeFilterText]}>Videos</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.filterChip, filter === 'image' && styles.activeFilterChip]}
+                    onPress={() => setFilter('image')}
+                >
+                    <Text style={[styles.filterText, filter === 'image' && styles.activeFilterText]}>Fotos</Text>
+                </TouchableOpacity>
+            </View>
         </View>
     );
 
+    const tabSwipeHandlers = useTabSwipe('/history');
+
     return (
-        <SafeAreaView style={styles.container}>
-            {/* Top App Header (Fixed) */}
-            <View style={styles.headerContainer}>
+        <View style={[styles.container, { paddingTop: insets.top }]} {...tabSwipeHandlers}>
+            <View style={styles.header}>
                 <View style={styles.creditsBadge}>
-                    <Text style={styles.creditsAmount}>{user?.credits ?? 0}</Text>
-                    <Text style={styles.creditsLabel}>CRÉDITOS</Text>
+                    <Text style={styles.creditsAmount}>
+                        {formatAppBalanceFromUsdCents(user?.credits, currencyDisplay)}
+                    </Text>
+                    <Text style={styles.creditsLabel}>Saldo</Text>
                 </View>
                 <TouchableOpacity onPress={() => router.push('/settings')} style={styles.settingsButton}>
                     <Settings size={18} color="#FFF" />
@@ -227,48 +361,43 @@ export default function HistoryScreen() {
             </View>
 
             <FlatList
-                data={activeTab === 'influencers' ? influencers : mediaItems}
+                data={mediaItems}
                 keyExtractor={item => item.id}
-                renderItem={activeTab === 'influencers' ? renderInfluencerItem : renderMediaItem}
-                numColumns={activeTab === 'influencers' ? 1 : 2}
-                key={activeTab}
-                columnWrapperStyle={activeTab === 'influencers' ? undefined : styles.gridRow}
-                contentContainerStyle={styles.listContent}
-                ListHeaderComponent={renderHeader}
+                renderItem={renderMediaItem}
+                numColumns={MEDIA_NUM_COLUMNS}
+                key={`media-${MEDIA_NUM_COLUMNS}`}
+                columnWrapperStyle={styles.gridRow}
+                contentContainerStyle={[
+                    styles.listContent,
+                    mediaItems.length === 0 && { paddingBottom: tabBarVisualSpace },
+                ]}
+                bounces={false}
+                overScrollMode="never"
+                ListHeaderComponent={renderListHeader}
+                style={styles.historyFlatList}
+                ListFooterComponent={
+                    mediaItems.length > 0 ? (
+                        <View style={{ paddingHorizontal: 24 }}>
+                            <Text style={[styles.accuracyLegal, styles.accuracyLegalFooter]}>
+                                La IA puede generar resultados inexactos o inesperados. Use con discreción.
+                            </Text>
+                        </View>
+                    ) : null
+                }
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
-                    <View style={styles.emptyState}>
-                        {activeTab === 'influencers' ? (
-                            <View style={styles.emptyContent}>
-                                <Text style={styles.emptyText}>Aún no tienes influencers.</Text>
-                                <Text style={styles.emptySubtext}>Añade tu personaje o crea un influencer nuevo para tus vídeos.</Text>
-                                <View style={styles.emptyActions}>
-                                    <TouchableOpacity style={styles.minimalistCTA} onPress={() => router.push('/add-influencer')}>
-                                        <Text style={styles.minimalistCTAText}>Añadir influencer</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity style={styles.minimalistCTA} onPress={() => router.push({ pathname: '/(tabs)/influ', params: { mode: 'influencer' } })}>
-                                        <Text style={styles.minimalistCTAText}>Crear influencer</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-                        ) : (
-                            <View style={styles.emptyContent}>
-                                <Text style={styles.emptyText}>Aún no has creado nada.</Text>
-                                <Text style={styles.emptySubtext}>Empieza en Motion Control o crea imágenes para tus vídeos.</Text>
-                                <View style={styles.emptyActions}>
-                                    <TouchableOpacity style={styles.minimalistCTA} onPress={() => router.push('/(tabs)')}>
-                                        <Text style={styles.minimalistCTAText}>Motion Control</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity style={styles.minimalistCTA} onPress={() => router.push('/(tabs)/influ')}>
-                                        <Text style={styles.minimalistCTAText}>Crear imagen</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-                        )}
+                    <View style={[styles.emptyStateCenter, { minHeight: emptyBlockMinHeight }]}>
+                        <View style={styles.emptyStateInner}>
+                            <Text style={styles.emptyText}>Aún no has creado nada.</Text>
+                            <Text style={styles.emptySubtext}>
+                                En Inicio, tus vídeos con IA. En Crear, imágenes y edición.
+                                {'\n\n'}
+                                ¿No sabes cómo funciona? El agente te ayuda paso a paso.
+                            </Text>
+                        </View>
                     </View>
                 }
             />
-
 
             {/* Full Screen Image/Video Modal */}
             {selectedImageForView && (
@@ -278,59 +407,47 @@ export default function HistoryScreen() {
                     onDelete={() => handleDelete(selectedImageForView)}
                 />
             )}
-        </SafeAreaView>
+        </View>
     );
 }
 
 // Sub-component for Full Screen Media to handle Hooks correctly
 function FullScreenMedia({ item, onClose, onDelete }: { item: any, onClose: () => void, onDelete: () => void }) {
-    const isVideo = item.type === 'generation' && (item.uri.endsWith('.mp4') || item.original_video_url);
+    const isVideo = item.isVideo ?? (item.type === 'generation' && (item.original_video_url || /\.(mp4|webm|mov)(\?|$)/i.test(item.uri || '')));
 
-    // 1. Visual Player (The generated video - often silent or to be muted)
-    const player = useVideoPlayer(item.uri, player => {
+    const player = useVideoPlayer(item.uri, p => {
         if (isVideo) {
-            player.loop = true;
-            player.muted = true; // Always mute the visual track
-            player.play();
+            p.loop = true;
+            p.muted = false;
+            p.play();
         }
     });
-
-    // 2. Audio Player (The original video - for sound)
-    const audioSource = item.original_video_url || item.uri;
-    const audioPlayer = useVideoPlayer(audioSource, player => {
-        if (isVideo) {
-            player.loop = true;
-            player.muted = false; // Enable sound here
-            player.play();
-        }
-    });
-
-    // Sync Players (Basic)
-    useEffect(() => {
-        if (!isVideo) return;
-
-        const subscription = player.addListener('playingChange', (isPlaying) => {
-            if (isPlaying) audioPlayer.play();
-            else audioPlayer.pause();
-        });
-
-        return () => subscription.remove();
-    }, [player, audioPlayer, isVideo]);
 
     const handleShare = async () => {
         try {
-            // Download first to share as file
             const fileName = isVideo ? `motion_${Date.now()}.mp4` : `image_${Date.now()}.jpg`;
             const fileUri = FileSystem.cacheDirectory + fileName;
-
             await FileSystem.downloadAsync(item.uri, fileUri);
 
-            if (await Sharing.isAvailableAsync()) {
-                await Sharing.shareAsync(fileUri);
+            const message = isVideo ? SHARE_MESSAGE_VIDEO : SHARE_MESSAGE_IMAGE;
+            if (Platform.OS === 'ios') {
+                await Share.share({
+                    message: message + '\n\nhttps://replyapp.es',
+                    url: fileUri,
+                    title: 'Creado con Reply',
+                });
             } else {
-                Alert.alert("Error", "Compartir no está disponible en este dispositivo");
+                if (await Sharing.isAvailableAsync()) {
+                    await Sharing.shareAsync(fileUri, {
+                        mimeType: isVideo ? 'video/mp4' : 'image/jpeg',
+                        dialogTitle: 'Compartir - Creado con Reply ✨',
+                    });
+                } else {
+                    await Share.share({ message, url: fileUri, title: 'Creado con Reply' });
+                }
             }
-        } catch (error) {
+        } catch (error: any) {
+            if (error?.message?.includes('cancel') || error?.message?.includes('dismiss')) return;
             console.error(error);
             Alert.alert("Error", "No se pudo compartir el archivo.");
         }
@@ -373,16 +490,11 @@ function FullScreenMedia({ item, onClose, onDelete }: { item: any, onClose: () =
                 </TouchableOpacity>
 
                 {isVideo ? (
-                    <View style={styles.fullScreenImage}>
+                    <View style={styles.fullScreenVideoContainer}>
                         <VideoView
                             player={player}
-                            style={{ width: '100%', height: '100%' }}
+                            style={styles.fullScreenVideo}
                             contentFit="contain"
-                        />
-                        {/* Hidden Audio Player */}
-                        <VideoView
-                            player={audioPlayer}
-                            style={{ width: 1, height: 1, opacity: 0, position: 'absolute' }}
                         />
                     </View>
                 ) : (
@@ -408,44 +520,59 @@ function FullScreenMedia({ item, onClose, onDelete }: { item: any, onClose: () =
 }
 
 const styles = StyleSheet.create({
+    accuracyLegal: {
+        color: '#666',
+        fontSize: 12,
+        lineHeight: 16,
+        textAlign: 'center',
+    },
+    accuracyLegalFooter: {
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        marginBottom: 8,
+    },
     container: {
         flex: 1,
         backgroundColor: '#121212',
     },
-    // Header
-    headerContainer: {
+    historyFlatList: {
+        flex: 1,
+    },
+    // Header (mateix que home / crear imagen)
+    header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 24, // Match standard
-        paddingTop: 12, // More breathing room
-        paddingBottom: 12,
-        marginBottom: 0,
+        paddingHorizontal: scale(24),
+        paddingVertical: scale(10),
+        backgroundColor: '#121212',
+        width: '100%',
     },
     creditsBadge: {
         flexDirection: 'row',
         alignItems: 'baseline',
-        gap: 4,
+        gap: scale(4),
     },
     creditsAmount: {
         color: '#FFF',
-        fontSize: 14,
+        fontSize: fScale(14),
         fontWeight: '700',
     },
     creditsLabel: {
-        color: '#666',
-        fontSize: 10,
+        color: '#888',
+        fontSize: fScale(10),
         fontWeight: '600',
+        letterSpacing: 0.5,
+    },
+    settingsButton: {
+        padding: scale(4),
     },
     appName: {
         color: '#E0E0E0',
-        fontSize: 14,
+        fontSize: fScale(14),
         fontWeight: '700',
         letterSpacing: 2, // Spaced out uppercase
         textTransform: 'uppercase',
-    },
-    settingsButton: {
-        padding: 4,
     },
     headerActions: {
         flexDirection: 'row',
@@ -487,20 +614,9 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     greetingContainer: {
-        paddingHorizontal: 0, // Removed extra padding, relying on listContent
-        marginBottom: 24,
-    },
-    greetingText: {
-        fontSize: 22,
-        fontWeight: '600',
-        lineHeight: 28,
-        textAlign: 'left',
-    },
-    greetingGray: {
-        color: '#666',
-    },
-    greetingColor: {
-        color: '#E0E0E0',
+        alignSelf: 'stretch',
+        alignItems: 'flex-start',
+        flexShrink: 0,
     },
     selectorRow: {
         flexDirection: 'row',
@@ -540,7 +656,9 @@ const styles = StyleSheet.create({
     filterRow: {
         flexDirection: 'row',
         gap: 10,
-        paddingBottom: 4,
+        marginTop: GREETING_TO_PRIMARY_TOP_OFFSET,
+        paddingTop: 0,
+        paddingBottom: 8,
     },
     // Add Influencer Row
     addInfluencerRow: {
@@ -596,18 +714,20 @@ const styles = StyleSheet.create({
         color: '#000',
     },
     listContent: {
-        paddingHorizontal: 24, // Standard 24
-        paddingTop: 24, // Push content down
-        paddingBottom: 130, // Increased to clear Tab Bar (125px)
+        paddingHorizontal: GRID_PADDING,
+        paddingTop: 0,
+        flexGrow: 1,
+        paddingBottom: 32,
     },
     gridRow: {
-        justifyContent: 'space-between',
-        marginBottom: 16,
+        flexDirection: 'row',
+        gap: GRID_GAP,
+        marginBottom: 12,
     },
     // Same card styles as before...
     influencerCard: {
-        width: COLUMN_WIDTH,
-        height: COLUMN_WIDTH * 1.3,
+        width: LEGACY_TWO_COL_WIDTH,
+        height: LEGACY_TWO_COL_WIDTH * 1.3,
         borderRadius: 20,
         overflow: 'hidden',
         backgroundColor: '#1E1E1E',
@@ -636,7 +756,6 @@ const styles = StyleSheet.create({
         marginRight: 8,
     },
     mediaCard: {
-        width: COLUMN_WIDTH,
         marginBottom: 0,
         borderRadius: 16,
         overflow: 'hidden',
@@ -645,14 +764,43 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#2A2A2A',
     },
-    mediaImage: {
+    mediaImageWrapper: {
         width: '100%',
+        borderRadius: 16,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    videoThumbnailPlaceholder: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: '#1a1a1a',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    videoPlayCircle: {
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        backgroundColor: 'rgba(255,255,255,0.3)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    videoPlaceholderLabel: {
+        marginTop: 8,
+        fontSize: 11,
+        color: '#888',
+        letterSpacing: 1,
+    },
+    mediaImage: {
+        ...StyleSheet.absoluteFillObject,
+        width: '100%',
+        height: '100%',
         borderRadius: 16,
     },
     videoBadge: {
         position: 'absolute',
         top: 8,
-        right: 8,
+        left: 8,
         width: 24,
         height: 24,
         borderRadius: 12,
@@ -674,16 +822,16 @@ const styles = StyleSheet.create({
         fontSize: 10,
         fontWeight: '500',
     },
-    emptyState: {
-        flex: 1,
-        alignItems: 'center',
+    /** Centra el títol + text entre els filtres i la barra de pestanyes flotant */
+    emptyStateCenter: {
+        alignSelf: 'stretch',
         justifyContent: 'center',
-        marginTop: 60,
-        paddingHorizontal: 40,
+        paddingHorizontal: 28,
     },
-    emptyContent: {
-        alignItems: 'center',
-        gap: 12,
+    emptyStateInner: {
+        maxWidth: 360,
+        alignSelf: 'center',
+        width: '100%',
     },
     emptyText: {
         color: '#FFF',
@@ -692,28 +840,13 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     emptySubtext: {
-        color: '#666',
+        marginTop: 14,
+        color: '#888',
         fontSize: 14,
+        lineHeight: 22,
         textAlign: 'center',
-        lineHeight: 20,
-    },
-    emptyActions: {
-        flexDirection: 'row',
-        gap: 12,
-        marginTop: 12,
-    },
-    minimalistCTA: {
-        backgroundColor: '#1E1E1E',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: '#333',
-    },
-    minimalistCTAText: {
-        color: '#FFF',
-        fontSize: 13,
-        fontWeight: '600',
+        fontWeight: '400',
+        letterSpacing: 0.1,
     },
     // New Influencer Row Styles
     influencerRowContainer: {
@@ -757,9 +890,28 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         zIndex: 10,
     },
+    miniDownloadButton: {
+        position: 'absolute',
+        bottom: 6,
+        right: 6,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        justifyContent: 'center',
+        alignItems: 'center',
+        zIndex: 10,
+    },
     multishotSection: {
         flex: 1,
         justifyContent: 'center',
+    },
+    multishotThumbsRow: {
+        flex: 1,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        alignItems: 'center',
     },
     createMultishotCardSquare: {
         width: 100,
@@ -798,6 +950,16 @@ const styles = StyleSheet.create({
     fullScreenImage: {
         width: '100%',
         height: '80%',
+    },
+    fullScreenVideoContainer: {
+        flex: 1,
+        width: '100%',
+        justifyContent: 'center',
+    },
+    fullScreenVideo: {
+        width: '100%',
+        height: '100%',
+        minHeight: 300,
     },
     modalActions: {
         position: 'absolute',

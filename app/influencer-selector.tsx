@@ -24,8 +24,6 @@ export default function InfluencerSelectorScreen() {
     };
 
     const renderInfluencerItem = ({ item }: { item: any }) => {
-        const multishots = generations.filter(g => g.influencer_id === item.id && g.type === 'multishot');
-
         return (
             <View style={styles.influencerRowContainer}>
                 <Text style={styles.influencerRowName}>{item.name}</Text>
@@ -36,31 +34,6 @@ export default function InfluencerSelectorScreen() {
                     >
                         <Image source={{ uri: item.image }} style={styles.thumbnailImage} />
                     </TouchableOpacity>
-
-                    <View style={styles.multishotSection}>
-                        {multishots.length > 0 ? (
-                            <FlatList
-                                horizontal
-                                data={multishots}
-                                keyExtractor={shot => shot.id}
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={{ gap: 8 }}
-                                renderItem={({ item: shot }) => (
-                                    <TouchableOpacity
-                                        style={styles.thumbnailCard}
-                                        onPress={() => handleSelect({ image: shot.image_url })}
-                                    >
-                                        <Image source={{ uri: shot.image_url }} style={styles.thumbnailImage} />
-                                    </TouchableOpacity>
-                                )}
-                            />
-                        ) : (
-                            <View style={styles.noMultishotPlaceholder}>
-                                <Layers size={16} color="#444" />
-                                <Text style={styles.noMultishotText}>Sin Multi Shots</Text>
-                            </View>
-                        )}
-                    </View>
                 </View>
             </View>
         );

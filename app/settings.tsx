@@ -1,13 +1,31 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, Alert, Linking, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { X, ChevronRight, Mail, Shield, Star, LogOut, Edit3, Check, Trash2, FileText } from 'lucide-react-native';
+import { X, ChevronRight, Mail, Shield, Star, LogOut, Edit3, Check, Trash2, FileText, CreditCard, Wallet } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useStore } from '../lib/store';
+import { useSubscriptions } from '../lib/useSubscriptions';
+import * as WebBrowser from 'expo-web-browser';
+import { supabase } from '../lib/supabase';
+
+let StoreReview: any = null;
+try {
+    StoreReview = require('expo-store-review');
+} catch (e) {
+    console.log('StoreReview module not found');
+}
+
+const TERMS_URL = 'https://www.replyapp.es/terms';
+const PRIVACY_URL = 'https://www.replyapp.es/privacy';
+const CONTACT_URL = 'https://replyappweb.vercel.app/contact';
+
 export default function SettingsScreen() {
     const router = useRouter();
     const { user, signOut, updateProfile } = useStore();
+    const { isPremium } = useSubscriptions();
     const [name, setName] = useState('');
+    const isWebSubscribed = (user?.subscription_source ?? '').toLowerCase() === 'web';
+    const subscribed = isPremium || isWebSubscribed;
     const [isEditing, setIsEditing] = useState(false);
 
     useEffect(() => {
@@ -29,17 +47,36 @@ export default function SettingsScreen() {
     const handleDeleteAccount = () => {
         Alert.alert(
             "Eliminar cuenta",
-            "Esta acción es irreversible. Se eliminarán todos tus datos y créditos.",
+            "Esta acción es irreversible. Se eliminarán todos tus datos y el saldo asociado.",
             [
                 { text: "Cancelar", style: "cancel" },
                 {
                     text: "Eliminar",
                     style: 'destructive',
                     onPress: async () => {
-                        // TODO: Call API to delete user
-                        Alert.alert("Cuenta eliminada", "Tu cuenta ha sido programada para eliminación.");
-                        await signOut();
-                        router.replace('/auth');
+                        try {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            if (!session) return;
+
+                            const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/delete-user`, {
+                                method: 'POST',
+                                headers: {
+                                    'Authorization': `Bearer ${session.access_token}`
+                                }
+                            });
+
+                            if (!response.ok) {
+                                const err = await response.json();
+                                throw new Error(err.error || 'Failed to delete account');
+                            }
+
+                            Alert.alert("Cuenta eliminada", "Tu cuenta y datos han sido eliminados correctamente.");
+                            await signOut();
+                            router.replace('/auth');
+                        } catch (e: any) {
+                            console.error("Delete Account Error:", e);
+                            Alert.alert("Error", "No se pudo eliminar la cuenta. Por favor contacta soporte.");
+                        }
                     }
                 }
             ]
@@ -66,6 +103,23 @@ export default function SettingsScreen() {
 
     const openLink = (url: string) => {
         Linking.openURL(url).catch(err => console.error("No se pudo abrir la página", err));
+    };
+
+    const handleSubscription = () => {
+        if (subscribed) {
+            router.push('/subscription-plans');
+        } else {
+            router.push('/pricing');
+        }
+    };
+
+    const handleRateApp = async () => {
+        if (StoreReview && await StoreReview.hasAction()) {
+            StoreReview.requestReview();
+        } else {
+            // Fallback for devices/versions where native prompt isn't supported
+            Alert.alert("Valorar app", "Esta función estará disponible cuando la app esté publicada en el App Store.");
+        }
     };
 
     const SettingRow = ({ icon: Icon, label, onPress, color = "#FFF", isBottom = false }: any) => (
@@ -120,35 +174,45 @@ export default function SettingsScreen() {
                     </View>
                 </View>
 
-                {/* Plan Card */}
-                <TouchableOpacity style={styles.planCard} onPress={() => router.push('/pricing')}>
-                    <View>
-                        <Text style={styles.planLabel}>PLAN ACTUAL</Text>
-                        <Text style={styles.planName}>
-                            {user?.tier === 'pro' ? 'Motion Pro' : user?.tier === 'starter' ? 'Motion Starter' : 'Plan Gratuito'}
-                        </Text>
-                        <Text style={styles.creditsText}>{user?.credits || 0} créditos disponibles</Text>
-                    </View>
-                    <View style={styles.planBadge}>
-                        <Text style={styles.planBadgeText}>Gestionar</Text>
-                    </View>
-                </TouchableOpacity>
+                {/* Suscripción → paywall si no hay plan; planes y monedero si ya estás suscrito */}
+                <View style={styles.sectionTitleContainer}>
+                    <Text style={styles.sectionTitle}>SUSCRIPCIÓN</Text>
+                </View>
+                <View style={styles.listContainer}>
+                    <SettingRow
+                        icon={CreditCard}
+                        label="Suscripción"
+                        onPress={handleSubscription}
+                    />
+                    <SettingRow
+                        icon={Wallet}
+                        label="Planes y saldo"
+                        onPress={() => router.push('/plan-balance')}
+                        isBottom
+                    />
+                </View>
 
                 {/* Settings list */}
-                <View style={styles.sectionTitleContainer}>
+                <View style={[styles.sectionTitleContainer, { marginTop: 20 }]}>
                     <Text style={styles.sectionTitle}>SOPORTE Y LEGAL</Text>
                 </View>
                 <View style={styles.listContainer}>
-                    <SettingRow icon={Mail} label="Contactar soporte" onPress={() => openLink('mailto:support@motioncontrol.app')} />
-                    <SettingRow icon={Shield} label="Privacidad" onPress={() => router.push('/privacy')} />
-                    <SettingRow icon={FileText} label="Términos y condiciones" onPress={() => router.push('/terms')} />
-                    <SettingRow icon={Star} label="Valorar app" onPress={() => { }} isBottom />
+                    <SettingRow icon={Mail} label="Contactar soporte" onPress={() => WebBrowser.openBrowserAsync(CONTACT_URL)} />
+                    <SettingRow icon={Shield} label="Privacidad" onPress={() => WebBrowser.openBrowserAsync(PRIVACY_URL)} />
+                    <SettingRow icon={FileText} label="Términos y condiciones" onPress={() => WebBrowser.openBrowserAsync(TERMS_URL)} />
+                    <SettingRow icon={Star} label="Valorar app" onPress={handleRateApp} isBottom />
                 </View>
 
                 {/* Danger Zone */}
                 <View style={[styles.listContainer, { marginTop: 20, borderColor: '#331111' }]}>
                     <SettingRow icon={LogOut} label="Cerrar sesión" onPress={handleLogout} color="#FF453A" />
-                    <SettingRow icon={Trash2} label="Eliminar cuenta" onPress={handleDeleteAccount} color="#FF3B30" isBottom />
+                    <SettingRow
+                        icon={Trash2}
+                        label="Eliminar cuenta"
+                        onPress={handleDeleteAccount}
+                        color="#FF3B30"
+                        isBottom
+                    />
                 </View>
 
                 <View style={styles.footer}>
@@ -223,46 +287,6 @@ const styles = StyleSheet.create({
     },
     saveIconButton: {
         padding: 4,
-    },
-    planCard: {
-        backgroundColor: '#1E1E1E',
-        borderRadius: 20,
-        padding: 24,
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 32,
-        borderWidth: 1,
-        borderColor: '#333',
-    },
-    planLabel: {
-        color: '#666',
-        fontSize: 12,
-        fontWeight: '700',
-        letterSpacing: 1,
-        marginBottom: 4,
-    },
-    planName: {
-        color: '#FFF',
-        fontSize: 22,
-        fontWeight: '800',
-    },
-    creditsText: {
-        color: '#D4FF00',
-        fontSize: 14,
-        fontWeight: '700',
-        marginTop: 4,
-    },
-    planBadge: {
-        backgroundColor: '#D4FF00',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        borderRadius: 12,
-    },
-    planBadgeText: {
-        color: '#000',
-        fontSize: 14,
-        fontWeight: '700',
     },
     sectionTitleContainer: {
         paddingHorizontal: 12,
